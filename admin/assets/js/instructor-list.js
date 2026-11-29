@@ -118,10 +118,13 @@
 
     function setPhoto(frame, src, name) {
         const img = $('img', frame);
+        const cleanSrc = String(src || '').trim();
         frame.dataset.initial = (name || '?').trim().charAt(0).toUpperCase() || '?';
-        if (src) {
+        if (cleanSrc) {
             img.alt = `Photo of Coach ${name}`;
-            if (img.getAttribute('src') !== src) img.src = src;
+            frame.classList.remove('is-missing');
+            img.hidden = false;
+            if (img.getAttribute('src') !== cleanSrc) img.src = cleanSrc;
         } else {
             img.removeAttribute('src');
             img.alt = '';

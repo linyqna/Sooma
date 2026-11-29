@@ -40,6 +40,27 @@ function il_initial(string $name): string
     return $first !== '' ? $first : '?';
 }
 
+function il_resolve_photo_src(?string $rawPhoto): string
+{
+    $val = trim((string) $rawPhoto);
+    if ($val === '') {
+        return '';
+    }
+    if (str_starts_with($val, 'data:')) {
+        return preg_replace('/\s+/', '', $val) ?? $val;
+    }
+    if (
+        str_starts_with($val, 'http://') ||
+        str_starts_with($val, 'https://') ||
+        str_starts_with($val, './') ||
+        str_starts_with($val, '../') ||
+        str_starts_with($val, '/')
+    ) {
+        return $val;
+    }
+    return './assets/images/' . ltrim($val, '/');
+}
+
 function il_render_options(array $options, ?string $selected = null): void
 {
     foreach ($options as $value => $label) {
@@ -55,9 +76,8 @@ function il_render_options(array $options, ?string $selected = null): void
 
 function il_render_card(array $i, string $basePath): void
 {
-    $photoFile = trim((string) ($i['photo'] ?? ''));
-    $photoUrl  = $photoFile !== '' ? './assets/images/' . ltrim($photoFile, '/') : '';
-    $name      = (string) ($i['name'] ?? '');
+    $photoUrl = il_resolve_photo_src($i['photo'] ?? '');
+    $name     = (string) ($i['name'] ?? '');
     ?>
     <li class="instructor-list__item">
         <button type="button" class="instructor-card" aria-haspopup="dialog"
