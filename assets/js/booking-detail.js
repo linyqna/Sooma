@@ -776,10 +776,19 @@ document.addEventListener('DOMContentLoaded', () => {
         if (e.persisted) setChecking(false);
     });
 
+    function submitNativeForm() {
+        HTMLFormElement.prototype.submit.call(form);
+    }
+
     function checkSlotAndContinue() {
         if (checking) return;
 
         if (method() === 'dropin' && typeof window.bdIsVoucherValid === 'function' && !window.bdIsVoucherValid()) {
+            return;
+        }
+
+        if (!endpoint) {
+            submitNativeForm();
             return;
         }
 
@@ -818,19 +827,39 @@ document.addEventListener('DOMContentLoaded', () => {
                 signal: ctrl ? ctrl.signal : undefined
             })
             .then(function (res) {
-                return res.json().catch(function () {
-                    return {
-                        status: 'error'
-                    };
+                return res.text().then(function (rawText) {
+                    try {
+                        var parsed = JSON.parse(rawText);
+                        parsed._httpOk = res.ok;
+                        return parsed;
+                    } catch (err) {
+                        return {
+                            status: 'fallback_submit'
+                        };
+                    }
                 });
             })
             .then(function (d) {
                 clearTimeout(timer);
                 d = d || {};
 
-                if (d.status === 'available' && d.redirect) {
+                if (d.status === 'fallback_submit') {
+                    submitNativeForm();
+                    return;
+                }
+
+                var isSuccessStatus = (d.status === 'available' || d.status === 'existing' || d.status === 'ok' || d.ok === true);
+                var resolvedBookingId = d.booking_id || d.db_id || d.id || (d.booking && (d.booking.db_id || d.booking.id));
+                var targetRedirect = d.redirect || (resolvedBookingId ? ('payment.php?id=' + encodeURIComponent(String(resolvedBookingId))) : '');
+
+                if (isSuccessStatus && targetRedirect) {
                     if (continueLabel) continueLabel.textContent = 'Slot & price verified! Redirecting...';
-                    window.location.href = d.redirect;
+                    window.location.href = targetRedirect;
+                    return;
+                }
+
+                if (isSuccessStatus && !targetRedirect) {
+                    submitNativeForm();
                     return;
                 }
 
@@ -842,15 +871,21 @@ document.addEventListener('DOMContentLoaded', () => {
                     window.location.href = d.redirect + (d.redirect.indexOf('?') > -1 ? '&' : '?') +
                         'redirect=' + encodeURIComponent(location.pathname + location.search);
                 } else if (d.status === 'invalid') {
-                    form.submit();
+                    submitNativeForm();
+                } else if (!d.message && !d._httpOk) {
+                    submitNativeForm();
                 } else {
                     showSlotModal('error', d.message);
                 }
             })
-            .catch(function () {
+            .catch(function (err) {
                 clearTimeout(timer);
-                setChecking(false);
-                showSlotModal('error', 'We could not reach the server. Please check your connection and try again.');
+                if (err && err.name === 'AbortError') {
+                    setChecking(false);
+                    showSlotModal('error', 'Server took too long to respond. Please try again.');
+                    return;
+                }
+                submitNativeForm();
             });
     }
 
@@ -879,7 +914,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         e.preventDefault();
         if (!window.fetch || !window.FormData) {
-            form.submit();
+            submitNativeForm();
             return;
         }
         checkSlotAndContinue();

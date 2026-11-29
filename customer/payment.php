@@ -40,7 +40,6 @@ if (!function_exists('sw_uploaded_image_to_data_uri')) {
         if (function_exists('finfo_open')) {
             $finfo = finfo_open(FILEINFO_MIME_TYPE);
             $mime  = finfo_file($finfo, $file['tmp_name']);
-            finfo_close($finfo);
         } else {
             $imgInfo = @getimagesize($file['tmp_name']);
             $mime    = $imgInfo['mime'] ?? '';
@@ -91,9 +90,6 @@ if (!function_exists('sw_uploaded_image_to_data_uri')) {
                 imagejpeg($dstImg, null, $quality);
                 $compressed = ob_get_clean();
 
-                imagedestroy($srcImg);
-                imagedestroy($dstImg);
-
                 if ($compressed !== false && $compressed !== '') {
                     $binaryData = $compressed;
                     $mime       = 'image/jpeg';
@@ -126,7 +122,7 @@ function pay_normalize_session_scope(string $raw): string
     if ($v === '' || str_contains($v, 'all')) {
         return 'all';
     }
-    if (str_contains($v, 'private group') || str_contains($v, 'semi private') || str_contains($v, 'semi-private')) {
+    if (str_contains($v, 'private group') || str_contains($v, 'private_group') || str_contains($v, 'private-group') || str_contains($v, 'semi private') || str_contains($v, 'semi-private')) {
         return 'private_group';
     }
     if (str_contains($v, 'private')) {
@@ -138,7 +134,7 @@ function pay_normalize_session_scope(string $raw): string
     return 'all';
 }
 
-function pay_is_package_compatible(array $pkg, string $targetCategory, string $targetClassName = ''): bool
+function pay_is_package_compatible(array $pkg, string $targetCategory, string $targetClassName = '', int $attendeeCount = 1): bool
 {
     $pkgCat = 'all';
     foreach (['category', 'class_category', 'class_name', 'name'] as $field) {
@@ -161,7 +157,7 @@ function pay_is_package_compatible(array $pkg, string $targetCategory, string $t
     }
 
     $pkgScope = 'all';
-    foreach (['name', 'category', 'type'] as $field) {
+    foreach (['pkg_class_type', 'name', 'category', 'type'] as $field) {
         if (!empty($pkg[$field])) {
             $scope = pay_normalize_session_scope((string) $pkg[$field]);
             if ($scope !== 'all') {
@@ -172,6 +168,9 @@ function pay_is_package_compatible(array $pkg, string $targetCategory, string $t
     }
 
     $targetScope = pay_normalize_session_scope($targetCategory . ' ' . $targetClassName);
+    if ($targetScope === 'private' && $attendeeCount > 1) {
+        $targetScope = 'private_group';
+    }
 
     if ($pkgScope !== 'all' && $targetScope !== 'all' && $pkgScope !== $targetScope) {
         return false;
@@ -205,7 +204,13 @@ $draft       = $_SESSION['booking_draft'] ?? [];
 $dbId        = (int) ($_GET['id'] ?? $_GET['booking_id'] ?? $draft['db_id'] ?? $draft['id'] ?? 0);
 $isPrivateQs = (($_GET['type'] ?? '') === 'private');
 
-if ($dbId <= 0 || $userId <= 0) {
+if ($userId <= 0) {
+    $redirectUrl = '/customer/payment.php' . (!empty($_GET) ? '?' . http_build_query($_GET) : '');
+    header('Location: ../login-regist/index.php?page=login&redirect=' . urlencode($redirectUrl));
+    exit;
+}
+
+if ($dbId <= 0) {
     header('Location: ' . $timetableUrl);
     exit;
 }
@@ -272,6 +277,11 @@ try {
                        nullif(trim(to_jsonb(pkg)->>'variant_label'), ''),
                        coalesce(pkg.total_sessions, 1)::text || ' Sessions'
                    ) as type,
+                   coalesce(
+                       nullif(trim(to_jsonb(pkg)->>'class_type'), ''),
+                       nullif(trim(to_jsonb(pkg)->>'package_type'), ''),
+                       ''
+                   ) as pkg_class_type,
                    coalesce(mc.class_name, 'All Classes') as category,
                    up.purchased_at,
                    up.expired_at,
@@ -353,10 +363,11 @@ if (!$booking) {
 }
 
 $savedPreselectedUpId = (int) (
-    $booking['user_package_id']
-    ?? $_SESSION['booking_selected_package'][$dbId]
-    ?? $_SESSION['booking_draft']['selected_user_package_id']
-    ?? 0
+    !empty($booking['user_package_id']) ? $booking['user_package_id'] : (
+        !empty($_SESSION['booking_selected_package'][$dbId]) ? $_SESSION['booking_selected_package'][$dbId] : (
+            $_SESSION['booking_draft']['selected_user_package_id'] ?? 0
+        )
+    )
 );
 unset($_SESSION['booking_draft']);
 
@@ -416,6 +427,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $proofDataUri = sw_uploaded_image_to_data_uri($f, 900, 75, $maxBytes);
         } catch (RuntimeException $ex) {
             $reply(false, $ex->getMessage(), 422);
+            return;
         }
 
         $amount = max(0, (int) $booking['total_payment']);
@@ -534,6 +546,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                            nullif(trim(to_jsonb(pkg)->>'variant_label'), ''),
                            coalesce(pkg.total_sessions, 1)::text || ' Sessions'
                        ) as type,
+                       coalesce(
+                           nullif(trim(to_jsonb(pkg)->>'class_type'), ''),
+                           nullif(trim(to_jsonb(pkg)->>'package_type'), ''),
+                           ''
+                       ) as pkg_class_type,
                        coalesce(mc.class_name, 'All Classes') as category
                   from sooma_wellness.user_packages up
                   join sooma_wellness.packages pkg on pkg.package_id = up.package_id
@@ -555,7 +572,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($requestedUpId > 0) {
                 foreach ($lockedPackages as $lp) {
                     if ((int) $lp['user_package_id'] === $requestedUpId) {
-                        if (!pay_is_package_compatible($lp, (string) $booking['class_type'], (string) $booking['class_name'])) {
+                        if (!pay_is_package_compatible($lp, (string) $booking['class_type'], (string) $booking['class_name'], $requiredSessions)) {
                             $pdo->rollBack();
                             $reply(false, 'Selected package is not applicable for this class.', 422);
                         }
@@ -577,7 +594,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $lpId = (int) $lp['user_package_id'];
                     $effectiveRem = (int) $lp['remaining_sessions'] + ($lpId === $alreadyDeductedUpId ? $requiredSessions : 0);
                     if (
-                        pay_is_package_compatible($lp, (string) $booking['class_type'], (string) $booking['class_name'])
+                        pay_is_package_compatible($lp, (string) $booking['class_type'], (string) $booking['class_name'], $requiredSessions)
                         && $effectiveRem >= $requiredSessions
                     ) {
                         $chosenPackage = $lp;
@@ -675,7 +692,7 @@ $compatiblePayPackages = [];
 $earliestPayPackageId  = 0;
 if ($isPackage) {
     foreach ($userPackages as $up) {
-        $isCompat = pay_is_package_compatible($up, (string) $booking['class_type'], (string) $booking['class_name']);
+        $isCompat = pay_is_package_compatible($up, (string) $booking['class_type'], (string) $booking['class_name'], $attendeeCnt);
         if (!$isCompat) {
             continue;
         }
@@ -745,6 +762,7 @@ require __DIR__ . '/../includes/header.php';
 </noscript>
 
 <main class="pay-page" id="pay-root"
+    data-booking-id="<?= $dbId ?>"
     data-status="<?= e($status) ?>" data-remaining="<?= $remaining ?>"
     data-max="<?= $maxBytes ?>" data-mode="<?= $isPackage ? 'package' : 'bank' ?>">
 
@@ -772,15 +790,10 @@ require __DIR__ . '/../includes/header.php';
                                     <span class="pay-pkg-selector__title">Select Package</span>
                                     <?php if ($hasMultiplePackages): ?>
                                         <button type="button" class="pay-pkg-selector__clear" id="pay-pkg-clear" <?= $preselectedUpId > 0 ? '' : 'hidden' ?>>
-                                            Use Earliest (Default)
+                                            Use Earliest Package
                                         </button>
                                     <?php endif; ?>
                                 </div>
-                                <?php if ($hasMultiplePackages): ?>
-                                    <button type="button" class="pay-pkg-selector__clear" id="pay-pkg-clear" <?= $preselectedUpId > 0 ? '' : 'hidden' ?>>
-                                        Use Earliest Package
-                                    </button>
-                                <?php endif; ?>
                                 <?php foreach ($compatiblePayPackages as $up):
                                     $upId       = (int) $up['user_package_id'];
                                     $isCompat   = !empty($up['is_compatible']);

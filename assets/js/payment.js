@@ -76,9 +76,13 @@
 
   function getSelectedPackageValue() {
     if (packageSelect) return packageSelect.value;
-    var checked = packageRadios.find(function (r) { return r.checked; });
+    var checked = packageRadios.find(function (r) { return r.checked && !r.disabled; });
     if (checked) return checked.value;
-    return selectedCardPackageId;
+    if (selectedCardPackageId) return selectedCardPackageId;
+
+    var earliest = packageRadios.find(function (r) { return !r.disabled && r.dataset.earliest === '1'; })
+      || packageRadios.find(function (r) { return !r.disabled; });
+    return earliest ? earliest.value : '';
   }
 
   function lockUpload() {
@@ -110,19 +114,23 @@
   function setStatus(next) {
     status = next;
     root.dataset.status = next;
-    badge.className = 'pay-badge pay-badge--' + next;
-    badgeText.textContent = STATUS[next] || '';
+    if (badge) badge.className = 'pay-badge pay-badge--' + next;
+    if (badgeText) badgeText.textContent = STATUS[next] || '';
 
     if (next !== 'waiting') lockUpload();
     if (next === 'expired') {
       stopTimer();
-      countdown.textContent = '00:00';
-      countdown.classList.remove('is-warning');
+      if (countdown) {
+        countdown.textContent = '00:00';
+        countdown.classList.remove('is-warning');
+      }
     }
     if (next === 'verifying' || next === 'confirmed') {
       stopTimer();
-      countdown.textContent = '--:--';
-      countdown.classList.remove('is-warning');
+      if (countdown) {
+        countdown.textContent = '--:--';
+        countdown.classList.remove('is-warning');
+      }
       if (next === 'confirmed' && packageSubmitBtn) {
         setButtonLabel(packageSubmitBtn, 'Processed');
       }
@@ -134,8 +142,10 @@
     var endAt = Date.now() + (parseInt(root.dataset.remaining, 10) || 0) * 1000;
     function tick() {
       var s = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
-      countdown.textContent = fmtTime(s);
-      countdown.classList.toggle('is-warning', s > 0 && s <= 300);
+      if (countdown) {
+        countdown.textContent = fmtTime(s);
+        countdown.classList.toggle('is-warning', s > 0 && s <= 300);
+      }
       if (s <= 0) {
         setStatus('expired');
         say('Payment time has expired. Please create a new booking.', 'error');
@@ -156,23 +166,31 @@
 
   function showPreview(file) {
     if (objectUrl) URL.revokeObjectURL(objectUrl);
-    thumb.innerHTML = '';
-    objectUrl = URL.createObjectURL(file);
-    var img = document.createElement('img');
-    img.src = objectUrl;
-    img.alt = '';
-    thumb.appendChild(img);
-    fileName.textContent = file.name;
-    fileSize.textContent = fmtSize(file.size);
-    preview.hidden = false;
-    removeBtn.hidden = false;
-    submitBtn.hidden = false;
+    if (thumb) {
+      thumb.innerHTML = '';
+      objectUrl = URL.createObjectURL(file);
+      var img = document.createElement('img');
+      img.src = objectUrl;
+      img.alt = '';
+      thumb.appendChild(img);
+    }
+    if (fileName) fileName.textContent = file.name;
+    if (fileSize) fileSize.textContent = fmtSize(file.size);
+    if (preview) preview.hidden = false;
+    if (removeBtn) removeBtn.hidden = false;
+    if (submitBtn) submitBtn.hidden = false;
+  }
+
+  function isValidImageFile(file) {
+    if (!file) return false;
+    if (file.type && ALLOWED.indexOf(file.type) !== -1) return true;
+    return /\.(jpe?g|png|webp)$/i.test(file.name || '');
   }
 
   function onFileChosen() {
     var file = fileInput.files && fileInput.files[0];
     if (!file) { clearPreview(); return; }
-    if (ALLOWED.indexOf(file.type) === -1) {
+    if (!isValidImageFile(file)) {
       clearPreview();
       say('Only JPG, PNG, or WEBP images are allowed.', 'error');
       return;
@@ -196,8 +214,10 @@
     if (!window.fetch || !window.FormData) return;
     e.preventDefault();
 
-    submitBtn.disabled = true;
-    submitBtn.querySelector('span').textContent = 'Uploading...';
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      setButtonLabel(submitBtn, 'Uploading...');
+    }
 
     var targetUrl = form.getAttribute('action') || window.location.href;
 
@@ -214,19 +234,23 @@
       .then(function (data) {
         if (data.ok && data.httpOk) {
           setStatus('verifying');
-          fileSize.textContent = 'Submitted';
+          if (fileSize) fileSize.textContent = 'Submitted';
           say(data.message || 'Receipt uploaded.', 'success');
         } else {
           if (data.status === 'expired') setStatus('expired');
           say(data.message || 'Upload failed. Please try again.', 'error');
-          submitBtn.disabled = false;
-          submitBtn.querySelector('span').textContent = 'Submit Receipt';
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            setButtonLabel(submitBtn, 'Submit Receipt');
+          }
         }
       })
       .catch(function () {
         say('Network error. Please check your connection and try again.', 'error');
-        submitBtn.disabled = false;
-        submitBtn.querySelector('span').textContent = 'Submit Receipt';
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          setButtonLabel(submitBtn, 'Submit Receipt');
+        }
       });
   }
 
@@ -239,7 +263,7 @@
     var pkgVal = getSelectedPackageValue();
     if ((packageSelect || packageRadios.length > 0 || packageCards.length > 0) && !pkgVal) {
       if (e) e.preventDefault();
-      say('Please select a package first.', 'error');
+      say('No eligible package selected or available for this class.', 'error');
       return;
     }
 
@@ -248,9 +272,9 @@
       (packageBox && packageBox.dataset.endpoint) ||
       (packageSubmitBtn && packageSubmitBtn.dataset.endpoint) ||
       (form && form.getAttribute('action')) ||
-      '';
+      window.location.href;
 
-    if (!endpoint || !window.fetch || !window.FormData) {
+    if (!window.fetch || !window.FormData) {
       return;
     }
 
@@ -259,6 +283,7 @@
     var fd = packageForm ? new FormData(packageForm) : new FormData();
     fd.set('payment_method', 'package');
     if (pkgVal) {
+      fd.set('user_package_id', pkgVal);
       fd.set('package_id', pkgVal);
     }
     if (root.dataset.bookingId && !fd.has('booking_id')) {
@@ -344,20 +369,24 @@
 
   if (form && status === 'waiting') {
     fileInput.addEventListener('change', onFileChosen);
-    removeBtn.addEventListener('click', function () { clearPreview(); say('', ''); });
+    if (removeBtn) {
+      removeBtn.addEventListener('click', function () { clearPreview(); say('', ''); });
+    }
     form.addEventListener('submit', onSubmit);
-    uploadBtn.addEventListener('keydown', function (e) {
-      if ((e.key === 'Enter' || e.key === ' ') && status === 'waiting') {
-        e.preventDefault();
-        fileInput.click();
-      }
-    });
+    if (uploadBtn) {
+      uploadBtn.addEventListener('keydown', function (e) {
+        if ((e.key === 'Enter' || e.key === ' ') && status === 'waiting') {
+          e.preventDefault();
+          fileInput.click();
+        }
+      });
+    }
   }
 
   if (status === 'waiting') {
     startTimer();
   } else {
     setStatus(status);
-    if (status === 'expired') countdown.textContent = '00:00';
+    if (status === 'expired' && countdown) countdown.textContent = '00:00';
   }
 })();

@@ -58,7 +58,7 @@ $basePath   = '../assets/';
 
 require_once __DIR__ . '/../includes/header.php';
 
-function formatPackagePrice($price): string
+function formatPackagePrice(float|int|string $price): string
 {
     return 'Rp' . number_format((float) $price, 0, ',', '.');
 }
