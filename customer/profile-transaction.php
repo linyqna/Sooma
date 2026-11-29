@@ -16,7 +16,7 @@ $sessionUser = $_SESSION['user'] ?? [];
 $userId      = (int) ($sessionUser['id'] ?? $sessionUser['user_id'] ?? 0);
 
 if ($userId <= 0) {
-    header('Location: ../login-regist/login.php');
+    header('Location: ../login-regist/index.php?page=login');
     exit;
 }
 
@@ -54,6 +54,8 @@ if (isset($_GET['sync_expire']) && $_GET['sync_expire'] === '1') {
 
 $stmt = $pdo->prepare("
     select b.booking_id as id,
+        b.booking_status,
+        coalesce(nullif(trim(b.booking_code), ''), 'BKG-' || b.booking_id) as code,
         coalesce(b.expires_at, b.booked_at + interval '30 minutes') as effective_expires_at,
         greatest(
             0,
@@ -112,7 +114,7 @@ $attStmt = $pdo->prepare("
 
 $transactions = [];
 foreach ($dbRows as $r) {
-    $bStatus      = strtolower(trim((string) $r['booking_status']));
+    $bStatus      = strtolower(trim((string) ($r['booking_status'] ?? '')));
     $vStatus      = strtolower(trim((string) ($r['verification_status'] ?? '')));
     $hasProof     = !empty($r['payment_proof']);
     $remainingSec = (int) ($r['remaining_seconds'] ?? 0);
@@ -154,7 +156,7 @@ foreach ($dbRows as $r) {
 
     $transactions[] = [
         'id'                => (int) $r['id'],
-        'code'              => '#' . ltrim((string) $r['code'], '#'),
+        'code'              => '#' . ltrim((string) ($r['code'] ?? ''), '#'),
         'status'            => $tabKey,
         'status_label'      => $label,
         'remaining_seconds' => ($tabKey === 'unpaid') ? $remainingSec : null,

@@ -7,13 +7,13 @@ require_once __DIR__ . '/../login-regist/connection.php';
 require_once __DIR__ . '/../login-regist/auth/profile-password-notif.php';
 
 if (empty($_SESSION['user'])) {
-    header('Location: ../login.php');
+    header('Location: ../login-regist/index.php?page=login');
     exit;
 }
 
 $userId = $_SESSION['user']['user_id'] ?? $_SESSION['user']['id'] ?? null;
 if (!$userId) {
-    header('Location: ../login.php');
+    header('Location: ../login-regist/index.php?page=login');
     exit;
 }
 
