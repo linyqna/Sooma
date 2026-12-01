@@ -124,10 +124,10 @@ $coaches_intro = [
 ];
 
 $coaches = [
-    ['name' => 'Coach Alifa',   'image' => '../assets/images/coach-alifa.jpg',   'position' => '53% 74%'],
-    ['name' => 'Coach Bintari', 'image' => '../assets/images/coach-bintari.jpg', 'position' => '22% 61%'],
-    ['name' => 'Coach Bunga',   'image' => '../assets/images/coach-bunga.jpg',   'position' => '55% 67%'],
-    ['name' => 'Coach Grace',   'image' => '../assets/images/coach-grace.jpg',   'position' => '56% 2%'],
+    ['name' => 'Coach Alifa',   'image' => '../assets/images/coach-alifa.png'],
+    ['name' => 'Coach Bintari', 'image' => '../assets/images/coach-bintari.png'],
+    ['name' => 'Coach Bunga',   'image' => '../assets/images/coach-bunga.png'],
+    ['name' => 'Coach Grace',   'image' => '../assets/images/coach-grace.png'],
 ];
 
 $experience = [
