@@ -54,7 +54,7 @@ $debug              = sw_env('APP_DEBUG') === '1';
 $databaseUrl        = sw_env('DATABASE_URL');
 $googleClientId     = sw_env('GOOGLE_CLIENT_ID');
 $googleClientSecret = sw_env('GOOGLE_CLIENT_SECRET');
-$googleRedirectUri  = sw_env('GOOGLE_REDIRECT_URI', 'http://localhost:8000/login-regist/index.php');
+$googleRedirectUri = sw_env('GOOGLE_REDIRECT_URI', 'https://sooma.onrender.com/login-regist/index.php');
 
 if ($databaseUrl === '') {
     die('DATABASE_URL belum diatur. Cek file .env');
