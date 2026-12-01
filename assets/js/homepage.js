@@ -82,7 +82,6 @@ if (gallery) {
   });
 }
 
-/* ---- Pop-up Claim Voucher Modal ---- */
 const voucherModal = document.getElementById('voucher-modal');
 const voucherClose = document.getElementById('voucher-close');
 const voucherStatusEl = document.getElementById('voucher-modal-status');
@@ -136,7 +135,6 @@ if (voucherModal && openOfferButtons.length) {
     voucherModal.setAttribute('aria-hidden', 'true');
   }
 
-  // 1. Klik "Claim Offer Now" di kartu -> hanya membuka pop-up (belum diklaim)
   openOfferButtons.forEach(btn => {
     btn.addEventListener('click', () => {
       const code = btn.dataset.code || '';
@@ -146,7 +144,6 @@ if (voucherModal && openOfferButtons.length) {
       const claimedList = JSON.parse(localStorage.getItem('claimedVouchers') || '[]');
       renderUnclaimedState(title, detail, code);
 
-      // Jika user sebelumnya sudah pernah klik Claim untuk promo ini, langsung tampilkan kodenya
       if (claimedList.includes(code)) {
         renderClaimedState(code);
       }
@@ -156,7 +153,6 @@ if (voucherModal && openOfferButtons.length) {
     });
   });
 
-  // 2. Klik tombol "Claim" di dalam pop-up -> baru klaim, tampilkan kode, & salin
   voucherClaimBtn?.addEventListener('click', () => {
     if (!pendingVoucherCode) return;
 
