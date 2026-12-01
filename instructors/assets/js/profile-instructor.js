@@ -1,5 +1,4 @@
 document.addEventListener('DOMContentLoaded', () => {
-    // 1. Upload Avatar
     const btnEditAvatar    = document.getElementById('btnEditAvatar');
     const avatarInput      = document.getElementById('avatarInput');
     const avatarUploadForm = document.getElementById('avatarUploadForm');
@@ -20,7 +19,6 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // 2. Edit Account Fields Inline (Email, Phone, Password)
     const setPeekButton = (btn, shown) => {
         const icon = btn.querySelector('i');
         if (icon) {
@@ -34,69 +32,80 @@ document.addEventListener('DOMContentLoaded', () => {
     const accountItems = document.querySelectorAll('.account-item');
 
     accountItems.forEach((item) => {
-        const viewEl   = item.querySelector('.account-view');
-        const formWrap = item.querySelector('.account-form-wrap');
-        const btnEdit  = item.querySelector('.js-edit-account');
-        const btnCancel = item.querySelector('.js-cancel-account');
-        const input    = item.querySelector('.inline-input');
+        const viewEl      = item.querySelector('.account-view');
+        const formWrap    = item.querySelector('.account-form-wrap');
+        const btnEdit     = item.querySelector('.js-edit-account');
+        const btnCancel   = item.querySelector('.js-cancel-account');
+        const input       = item.querySelector('.inline-input');
+        const form        = formWrap ? formWrap.querySelector('form') : null;
+        const passErrorEl = formWrap ? formWrap.querySelector('.js-password-error') : null;
 
         if (!viewEl || !formWrap || !btnEdit || !btnCancel) return;
-        const peekText     = item.querySelector('[data-password-view]');
-        const peekViewBtn  = item.querySelector('.js-peek-view');
-        const peekInputBtn = formWrap.querySelector('.js-peek-input');
-        const PEEK_MASK    = '\u2022'.repeat(8);
-        let viewShown      = false;
+        const peekInputBtns = formWrap.querySelectorAll('.js-peek-input');
 
-        const renderViewPeek = () => {
-            if (!peekText) return;
-            const secret = peekText.dataset.secret || '';
-
-            if (!viewShown) {
-                peekText.textContent = peekText.dataset.mask || PEEK_MASK;
-                peekText.classList.remove('is-fallback');
-            } else if (secret !== '') {
-                peekText.textContent = secret;
-                peekText.classList.remove('is-fallback');
+        const setPasswordError = (msg) => {
+            if (!passErrorEl) return;
+            if (msg) {
+                passErrorEl.textContent = msg;
+                passErrorEl.removeAttribute('hidden');
             } else {
-                peekText.textContent = peekText.dataset.fallback || '';
-                peekText.classList.add('is-fallback');
+                passErrorEl.textContent = '';
+                passErrorEl.setAttribute('hidden', '');
             }
-
-            if (peekViewBtn) {
-                setPeekButton(peekViewBtn, viewShown);
-            }
-        };
-
-        const hideViewSecret = () => {
-            viewShown = false;
-            renderViewPeek();
         };
 
         const resetInputPeek = () => {
-            if (peekInputBtn && input) {
-                input.type = 'password';
-                setPeekButton(peekInputBtn, false);
-            }
+            peekInputBtns.forEach((btn) => {
+                const fieldWrap  = btn.closest('.password-field');
+                const fieldInput = fieldWrap ? fieldWrap.querySelector('.inline-input') : null;
+                if (fieldInput) {
+                    fieldInput.type = 'password';
+                }
+                setPeekButton(btn, false);
+            });
         };
 
-        if (peekText && peekViewBtn) {
-            peekViewBtn.addEventListener('click', () => {
-                viewShown = !viewShown;
-                renderViewPeek();
-            });
-        }
+        peekInputBtns.forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const fieldWrap  = btn.closest('.password-field');
+                const fieldInput = fieldWrap ? fieldWrap.querySelector('.inline-input') : null;
+                if (!fieldInput) return;
 
-        if (peekInputBtn && input) {
-            peekInputBtn.addEventListener('click', () => {
-                const show = input.type === 'password';
-                input.type = show ? 'text' : 'password';
-                setPeekButton(peekInputBtn, show);
-                input.focus();
+                const show = fieldInput.type === 'password';
+                fieldInput.type = show ? 'text' : 'password';
+                setPeekButton(btn, show);
+                fieldInput.focus();
+            });
+        });
+
+        if (item.dataset.accountField === 'password' && form) {
+            form.addEventListener('submit', (e) => {
+                const currentInput = formWrap.querySelector('input[name="current_password"]');
+                const newInput     = formWrap.querySelector('input[name="password"]');
+
+                if (currentInput && currentInput.value === '') {
+                    e.preventDefault();
+                    setPasswordError('Please enter your current password.');
+                    currentInput.focus();
+                    return;
+                }
+                if (newInput && newInput.value.length < 6) {
+                    e.preventDefault();
+                    setPasswordError('New password must be at least 6 characters.');
+                    newInput.focus();
+                    return;
+                }
+                if (currentInput && newInput && currentInput.value === newInput.value) {
+                    e.preventDefault();
+                    setPasswordError('New password must be different from your current password.');
+                    newInput.focus();
+                    return;
+                }
+                setPasswordError('');
             });
         }
 
         btnEdit.addEventListener('click', () => {
-            // Tutup form account lain yang sedang terbuka
             accountItems.forEach((other) => {
                 if (other !== item) {
                     other.querySelector('.account-view')?.removeAttribute('hidden');
@@ -104,7 +113,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             });
 
-            hideViewSecret();
             viewEl.setAttribute('hidden', '');
             formWrap.removeAttribute('hidden');
             if (input) {
@@ -114,12 +122,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
         btnCancel.addEventListener('click', () => {
             resetInputPeek();
+            setPasswordError('');
+            if (item.dataset.accountField === 'password') {
+                formWrap.querySelectorAll('input.inline-input').forEach((inp) => {
+                    inp.value = '';
+                });
+            }
             formWrap.setAttribute('hidden', '');
             viewEl.removeAttribute('hidden');
         });
     });
 
-    // 3. Edit Personal Information
     const btnEditPersonal   = document.getElementById('btnEditPersonal');
     const btnCancelPersonal = document.getElementById('btnCancelPersonal');
     const personalViewMode  = document.getElementById('personalViewMode');

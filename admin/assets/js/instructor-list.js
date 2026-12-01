@@ -214,11 +214,15 @@
         }
     }
 
-    [detailModal, addModal].forEach((overlay) => {
+   [detailModal, addModal].forEach((overlay) => {
         overlay.addEventListener('mousedown', (e) => { overlayPressed = e.target === overlay; });
         overlay.addEventListener('click', (e) => {
             if (overlayPressed && e.target === overlay) closeModal(overlay);
             overlayPressed = false;
+        });
+
+        $$('[data-modal-close]', overlay).forEach((btn) => {
+            btn.addEventListener('click', () => closeModal(overlay));
         });
     });
 
