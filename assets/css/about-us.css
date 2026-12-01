@@ -44,7 +44,7 @@ html {
 body {
   margin: 0;
   background: var(--color-cream);
-  color: var(--color-white);
+  color: var(--color-cream);
   font-family: var(--font-sans);
   font-weight: 400;
   line-height: 1.5;
@@ -79,14 +79,6 @@ em {
   outline-offset: 3px;
 }
 
-/* ==========================================================================
-   Universal Auto-Responsive Typography:
-   - Teks di bawah H1 Hero (.hero__tagline)
-   - Semua H3 (kecuali di dalam .services)
-   - Nama coach pada coach card (.coach-card__name)
-   - Semua teks di bawah H2
-   Target: >= 1440px -> 20px | 900px -> min 18px | 600px -> min 16px | 360px -> min 14px
-   ========================================================================== */
 .hero__tagline,
 h3:not(.services h3),
 .value-card__title,
@@ -99,9 +91,6 @@ h2 + p,
   font-size: clamp(18px, calc(0.37vw + 14.667px), 20px);
 }
 
-/* ==========================================================================
-   Container & Section Layout (Sejajar dengan Homepage & Footer max 1440px)
-   ========================================================================== */
 .container,
 .container--wide {
   width: min(var(--container), calc(100% - 48px));
@@ -135,9 +124,6 @@ h2 + p,
   margin-inline: auto;
 }
 
-/* ==========================================================================
-   Media Frame & Cropped Logo
-   ========================================================================== */
 .frame {
   position: relative;
   overflow: hidden;
@@ -180,9 +166,6 @@ h2 + p,
 .logo--story  { --logo-w: clamp(165px, 18vw, 249px); }
 .logo--footer { --logo-w: 256px; }
 
-/* ==========================================================================
-   Buttons
-   ========================================================================== */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -261,9 +244,6 @@ h2 + p,
   box-shadow: 0 6px 14px rgba(62, 50, 43, .25);
 }
 
-/* ==========================================================================
-   Hero Section (Dikecualikan dari perubahan padding-top section)
-   ========================================================================== */
 .hero {
   position: relative;
   display: flex;
@@ -330,9 +310,6 @@ h2 + p,
   text-align: center;
 }
 
-/* ==========================================================================
-   Story Section (padding-top: 124px @1440px -> 48px @360px)
-   ========================================================================== */
 .story {
   padding-top: var(--space-section);
 }
@@ -386,9 +363,6 @@ h2 + p,
   object-position: center top;
 }
 
-/* ==========================================================================
-   Vision & Stats Section (padding-top: 124px @1440px -> 48px @360px)
-   ========================================================================== */
 .vision {
   padding-top: var(--space-section);
 }
@@ -467,9 +441,6 @@ h2 + p,
   line-height: 1.2;
 }
 
-/* ==========================================================================
-   Services Section (padding-top: 124px @1440px -> 48px @360px)
-   ========================================================================== */
 .services {
   padding-top: var(--space-section);
 }
@@ -563,9 +534,6 @@ h2 + p,
   margin: clamp(28px, 3.2vw, 45px) auto 0;
 }
 
-/* ==========================================================================
-   Core Values Section (padding-top: 124px @1440px -> 48px @360px)
-   ========================================================================== */
 .values {
   padding-top: var(--space-section);
 }
@@ -633,9 +601,6 @@ h2 + p,
   text-align: center;
 }
 
-/* ==========================================================================
-   Coaches Section (padding-top: 124px @1440px -> 48px @360px)
-   ========================================================================== */
 .coaches {
   padding-top: var(--space-section);
 }
@@ -701,9 +666,6 @@ h2 + p,
   color: var(--color-black);
 }
 
-/* ==========================================================================
-   Experience Our Space Section (padding-top: 124px @1440px -> 48px @360px)
-   ========================================================================== */
 .experience {
   padding-top: var(--space-section);
   padding-bottom: clamp(24px, 4vw, 48px);
@@ -745,9 +707,6 @@ h2 + p,
   text-align: justify;
 }
 
-/* ==========================================================================
-   Tablet / Laptop Kecil (<= 1100px)
-   ========================================================================== */
 @media (max-width: 1100px) {
   .story__grid {
     grid-template-columns: minmax(0, 1fr) minmax(0, 44%);
@@ -782,12 +741,6 @@ h2 + p,
   }
 }
 
-/* ==========================================================================
-   Tablet Portrait (<= 900px)
-   - Teks universal: 900px min 18px -> 600px min 16px
-   - Deskripsi Services: 900px min 16px -> 600px min 14px
-   - Vision Section: Teks di atas (order: 1), Gambar turun ke bawah (order: 2)
-   ========================================================================== */
 @media (max-width: 900px) {
   .hero__tagline,
   h3:not(.services h3),
@@ -853,12 +806,6 @@ h2 + p,
   }
 }
 
-/* ==========================================================================
-   Mobile Standar (<= 600px)
-   - Teks universal: 600px min 16px -> 360px min 14px
-   - Deskripsi Services: 600px min 14px -> 360px min 12px
-   - Padding-top semua section mengikuti --space-section hingga 48px di 360px
-   ========================================================================== */
 @media (max-width: 600px) {
   .hero__tagline,
   h3:not(.services h3),
@@ -1012,12 +959,6 @@ h2 + p,
   }
 }
 
-/* ==========================================================================
-   Mobile Kecil / 320px–360px (<= 360px)
-   - Teks universal: min 14px
-   - Deskripsi Services: min 12px
-   - Padding-top semua section: min 48px
-   ========================================================================== */
 @media (max-width: 360px) {
   .hero__tagline,
   h3:not(.services h3),
