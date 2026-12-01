@@ -1,5 +1,7 @@
 <?php
-session_start();
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
 require_once __DIR__ . '/connection.php';
 
 $googleLoginUrl = $googleClientId !== ''
@@ -169,7 +171,7 @@ if (isset($_GET['code'])) {
                         break;
 
                     case 'customer':
-                        header('Location: /customer/homepage.php');
+                        header('Location: ../customer/homepage.php');
                         break;
                 }
                 exit;
