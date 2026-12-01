@@ -90,6 +90,21 @@
     white-space: nowrap;
 }
 
+.dash-modal:has(.pkg-form-grid) {
+    width: 560px;
+    max-width: 100%;
+    max-height: 88dvh;
+    overflow: hidden;
+}
+
+.dash-modal form {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+}
+
 .pkg-form-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -100,9 +115,11 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+    min-width: 0;
 }
 
-.pkg-field--full {
+.pkg-field--full,
+.pkg-field:has(.pkg-input--area) {
     grid-column: 1 / -1;
 }
 
@@ -114,8 +131,11 @@
 
 .pkg-input {
     width: 100%;
+    max-width: 100%;
+    min-width: 0;
     height: 42px;
     padding: 0 12px;
+    box-sizing: border-box;
     font-family: inherit;
     font-size: 14px;
     color: var(--dash-text);
@@ -133,13 +153,18 @@
 }
 
 .pkg-input--area {
+    display: block;
+    width: 100%;
     height: auto;
+    min-height: 84px;
     padding: 10px 12px;
+    line-height: 1.5;
     resize: vertical;
 }
 
 .dash-modal--sm {
     width: 440px;
+    max-width: 100%;
 }
 
 .pkg-delete-text {
@@ -158,11 +183,47 @@
         padding: 0 12px;
         font-size: 13px;
     }
-    .pkg-form-grid {
-        grid-template-columns: 1fr;
-    }
     .btn-add-pkg {
         width: 100%;
         justify-content: center;
+    }
+
+    .pkg-form-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px 12px;
+    }
+
+    .pkg-field:nth-child(1),
+    .pkg-field:nth-child(2),
+    .pkg-field:nth-child(3),
+    .pkg-field--full,
+    .pkg-field:has(.pkg-input--area) {
+        grid-column: 1 / -1;
+    }
+
+    .pkg-input {
+        height: 40px;
+        font-size: 13.5px;
+    }
+
+    .pkg-input--area {
+        min-height: 76px;
+    }
+
+    .dash-modal:has(.pkg-form-grid) .dash-modal__header {
+        padding: 16px 18px 12px;
+    }
+
+    .dash-modal:has(.pkg-form-grid) .dash-modal__body {
+        padding: 14px 18px;
+    }
+
+    .dash-modal:has(.pkg-form-grid) .dash-modal__footer {
+        padding: 12px 18px 16px;
+        gap: 8px;
+    }
+
+    .dash-modal:has(.pkg-form-grid) .dash-modal__footer button {
+        flex: 1 1 auto;
     }
 }

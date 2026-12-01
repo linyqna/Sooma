@@ -221,7 +221,6 @@ if (sections.length && navLinks.length) {
 })();
 
 
-/* ---- Pop-up Claim Voucher Modal ---- */
 const voucherModal = document.getElementById('voucher-modal');
 const voucherClose = document.getElementById('voucher-close');
 
@@ -297,8 +296,6 @@ if (voucherModal && openOfferButtons.length) {
 
   }
 
-
-  // 1. Open voucher modal when clicking Claim Offer Now.
   openOfferButtons.forEach(btn => {
 
     btn.addEventListener('click', () => {
@@ -313,7 +310,6 @@ if (voucherModal && openOfferButtons.length) {
 
       renderUnclaimedState(title, detail, code);
 
-      // Check whether the voucher has already been claimed.
       if (claimedList.includes(code)) {
         renderClaimedState(code);
       }
@@ -325,8 +321,6 @@ if (voucherModal && openOfferButtons.length) {
 
   });
 
-
-  // 2. Claim voucher and copy the voucher code.
   voucherClaimBtn?.addEventListener('click', () => {
 
     if (!pendingVoucherCode) return;

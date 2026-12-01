@@ -35,9 +35,10 @@ function format_date(?string $iso): string
     return $ts ? date('j F Y', $ts) : '';
 }
 
-$flash_success = $_SESSION['profile_flash_success'] ?? '';
-$flash_error   = $_SESSION['profile_flash_error'] ?? '';
-unset($_SESSION['profile_flash_success'], $_SESSION['profile_flash_error']);
+$flash_success         = $_SESSION['profile_flash_success'] ?? '';
+$flash_error           = $_SESSION['profile_flash_error'] ?? '';
+$password_inline_error = $_SESSION['password_inline_error'] ?? '';
+unset($_SESSION['profile_flash_success'], $_SESSION['profile_flash_error'], $_SESSION['password_inline_error']);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     $token = (string) ($_POST['csrf_token'] ?? '');
@@ -52,18 +53,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     if ($action === 'update_account' && $userId) {
         $field = $_POST['field'] ?? '';
 
-        if ($field === 'email') {
-            $newEmail = trim((string) ($_POST['email'] ?? ''));
-            if (!filter_var($newEmail, FILTER_VALIDATE_EMAIL)) {
-                $_SESSION['profile_flash_error'] = 'Please enter a valid email address.';
-            } else {
-                $stmt = $pdo->prepare("UPDATE sooma_wellness.users SET email = :email WHERE user_id = :id");
-                $stmt->execute(['email' => $newEmail, 'id' => $userId]);
-
-                $_SESSION['user']['email'] = $newEmail;
-                $_SESSION['profile_flash_success'] = 'Email address updated successfully.';
-            }
-        } elseif ($field === 'phone_number') {
+        if ($field === 'phone_number') {
             $newPhone = trim((string) ($_POST['phone_number'] ?? ''));
             if (!preg_match('/^\+?[0-9\s\-]{8,20}$/', $newPhone)) {
                 $_SESSION['profile_flash_error'] = 'Please enter a valid phone number.';
@@ -75,42 +65,57 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $_SESSION['profile_flash_success'] = 'Phone number updated successfully.';
             }
         } elseif ($field === 'password') {
-            $newPass = (string) ($_POST['password'] ?? '');
-            if (strlen($newPass) < 8) {
-                $_SESSION['profile_flash_error'] = 'Password must be at least 8 characters long.';
+            $currentPass = (string) ($_POST['current_password'] ?? '');
+            $newPass     = (string) ($_POST['password'] ?? '');
+
+            if ($currentPass === '') {
+                $_SESSION['password_inline_error'] = 'Please enter your current password.';
+            } elseif (strlen($newPass) < 8) {
+                $_SESSION['password_inline_error'] = 'New password must be at least 8 characters long.';
             } else {
                 try {
-                    $hash = password_hash($newPass, PASSWORD_DEFAULT);
-                    $enc  = sw_encrypt_password($newPass);
+                    // Ambil hash password saat ini dari database untuk verifikasi
+                    $checkStmt = $pdo->prepare("SELECT password FROM sooma_wellness.users WHERE user_id = :id");
+                    $checkStmt->execute(['id' => $userId]);
+                    $existingUser = $checkStmt->fetch(PDO::FETCH_ASSOC);
 
-                    $stmt = $pdo->prepare(
-                        "UPDATE sooma_wellness.users
-                         SET password = :hash, encrypted_password = :enc
-                         WHERE user_id = :id
-                         RETURNING email, name"
-                    );
-                    $stmt->execute(['hash' => $hash, 'enc' => $enc, 'id' => $userId]);
-                    $updatedUser = $stmt->fetch(PDO::FETCH_ASSOC);
-
-                    if (!$updatedUser) {
-                        throw new RuntimeException('User record not found during password update.');
-                    }
-
-                    $targetEmail = trim((string) ($updatedUser['email'] ?? $_SESSION['user']['email'] ?? ''));
-                    $targetName  = trim((string) ($updatedUser['name'] ?? $_SESSION['user']['name'] ?? 'Member'));
-
-                    $mailSent = ($targetEmail !== '')
-                        ? sw_send_password_changed_email($targetEmail, $targetName)
-                        : false;
-
-                    if ($mailSent) {
-                        $_SESSION['profile_flash_success'] = 'Password updated successfully. A confirmation notification has been sent to ' . $targetEmail . '.';
+                    if (!$existingUser || !password_verify($currentPass, (string) ($existingUser['password'] ?? ''))) {
+                        $_SESSION['password_inline_error'] = 'Current password is incorrect.';
+                    } elseif (hash_equals($currentPass, $newPass)) {
+                        $_SESSION['password_inline_error'] = 'New password must be different from your current password.';
                     } else {
-                        $_SESSION['profile_flash_success'] = 'Password updated successfully, but we could not send the email notification right now.';
+                        $hash = password_hash($newPass, PASSWORD_DEFAULT);
+                        $enc  = sw_encrypt_password($newPass);
+
+                        $stmt = $pdo->prepare(
+                            "UPDATE sooma_wellness.users
+                             SET password = :hash, encrypted_password = :enc
+                             WHERE user_id = :id
+                             RETURNING email, name"
+                        );
+                        $stmt->execute(['hash' => $hash, 'enc' => $enc, 'id' => $userId]);
+                        $updatedUser = $stmt->fetch(PDO::FETCH_ASSOC);
+
+                        if (!$updatedUser) {
+                            throw new RuntimeException('User record not found during password update.');
+                        }
+
+                        $targetEmail = trim((string) ($updatedUser['email'] ?? $_SESSION['user']['email'] ?? ''));
+                        $targetName  = trim((string) ($updatedUser['name'] ?? $_SESSION['user']['name'] ?? 'Member'));
+
+                        $mailSent = ($targetEmail !== '')
+                            ? sw_send_password_changed_email($targetEmail, $targetName)
+                            : false;
+
+                        if ($mailSent) {
+                            $_SESSION['profile_flash_success'] = 'Password updated successfully. A confirmation notification has been sent to ' . $targetEmail . '.';
+                        } else {
+                            $_SESSION['profile_flash_success'] = 'Password updated successfully, but we could not send the email notification right now.';
+                        }
                     }
                 } catch (Throwable $e) {
                     error_log('PROFILE PASSWORD UPDATE ERROR: ' . $e->getMessage());
-                    $_SESSION['profile_flash_error'] = 'Unable to update the password right now. Please try again.';
+                    $_SESSION['password_inline_error'] = 'Unable to update the password right now. Please try again.';
                 }
             }
         }
@@ -166,40 +171,36 @@ $stmt = $pdo->prepare("SELECT * FROM sooma_wellness.users WHERE user_id = :id");
 $stmt->execute(['id' => $userId]);
 $dbUser = $stmt->fetch(PDO::FETCH_ASSOC);
 
-$encryptedPayload = null;
 if (is_array($dbUser)) {
-    $encryptedPayload = $dbUser['encrypted_password'] ?? null;
-    unset($dbUser['encrypted_password']);
+    unset($dbUser['encrypted_password'], $dbUser['password']);
     $_SESSION['user'] = array_merge($_SESSION['user'], $dbUser);
 }
 $user = $_SESSION['user'];
-
-$peekPassword = sw_decrypt_password(is_string($encryptedPayload) ? $encryptedPayload : null);
 
 $avatarUrl = trim((string) ($user['avatar_url'] ?? ''));
 
 $account_fields = [
     [
-        'key'   => 'email',
-        'label' => 'Email address',
-        'value' => $user['email'] ?? '',
-        'type'  => 'email',
-        'raw'   => $user['email'] ?? '',
+        'key'      => 'email',
+        'label'    => 'Email address',
+        'value'    => $user['email'] ?? '',
+        'editable' => false,
     ],
     [
-        'key'   => 'phone_number',
-        'label' => 'Phone number',
-        'value' => $user['phone_number'] ?? '',
-        'type'  => 'tel',
-        'raw'   => $user['phone_number'] ?? '',
+        'key'      => 'phone_number',
+        'label'    => 'Phone number',
+        'value'    => $user['phone_number'] ?? '',
+        'type'     => 'tel',
+        'raw'      => $user['phone_number'] ?? '',
+        'editable' => true,
     ],
     [
-        'key'   => 'password',
-        'label' => 'Account Password',
-        'value' => '••••••••',
-        'secret' => $peekPassword,
-        'type'  => 'password',
-        'raw'   => '',
+        'key'      => 'password',
+        'label'    => 'Account Password',
+        'value'    => '••••••••',
+        'type'     => 'password',
+        'raw'      => '',
+        'editable' => true,
     ],
 ];
 
@@ -314,73 +315,85 @@ $navbar_profile_href = 'profile.php';
 
             <dl class="account-grid">
                 <?php foreach ($account_fields as $field): ?>
+                    <?php
+                    $isEditable   = !empty($field['editable']);
+                    $hasPassError = ($field['key'] === 'password' && $password_inline_error !== '');
+                    ?>
                     <div class="account-item" data-account-field="<?= e($field['key']) ?>">
                         <dt class="account-item__label"><?= e($field['label']) ?></dt>
 
-                        <dd class="account-item__value account-view">
-                            <?php if ($field['key'] === 'password'): ?>
-                                <span class="account-value-text account-value-text--secret"
-                                    data-password-view
-                                    data-mask="<?= e($field['value']) ?>"
-                                    data-secret="<?= e($field['secret'] ?? '') ?>"
-                                    data-fallback="Not available (edit password once to enable)"><?= e($field['value']) ?></span>
+                        <dd class="account-item__value account-view"<?= $hasPassError ? ' hidden' : '' ?>>
+                            <span><?= e($field['value']) ?></span>
+                            <?php if ($isEditable): ?>
                                 <button type="button"
-                                    class="btn-peek js-peek-view"
-                                    aria-pressed="false"
-                                    aria-label="Show password"
-                                    title="Show password">
-                                    <i class="ph ph-eye" aria-hidden="true"></i>
+                                    class="btn-edit-pill js-edit-account"
+                                    aria-label="Edit <?= e(strtolower($field['label'])) ?>">
+                                    <i class="ph ph-pencil-simple" aria-hidden="true"></i>
+                                    Edit
                                 </button>
-                            <?php else: ?>
-                                <span><?= e($field['value']) ?></span>
                             <?php endif; ?>
-                            <button type="button"
-                                class="btn-edit-pill js-edit-account"
-                                aria-label="Edit <?= e(strtolower($field['label'])) ?>">
-                                <i class="ph ph-pencil-simple" aria-hidden="true"></i>
-                                Edit
-                            </button>
                         </dd>
 
-                        <dd class="account-item__edit account-form-wrap" hidden>
-                            <form method="POST" action="profile.php" class="inline-account-form">
-                                <input type="hidden" name="csrf_token" value="<?= e($_SESSION['csrf_token']) ?>">
-                                <input type="hidden" name="action" value="update_account">
-                                <input type="hidden" name="field" value="<?= e($field['key']) ?>">
+                        <?php if ($isEditable): ?>
+                            <dd class="account-item__edit account-form-wrap"<?= $hasPassError ? '' : ' hidden' ?>>
+                                <form method="POST" action="profile.php" class="inline-account-form">
+                                    <input type="hidden" name="csrf_token" value="<?= e($_SESSION['csrf_token']) ?>">
+                                    <input type="hidden" name="action" value="update_account">
+                                    <input type="hidden" name="field" value="<?= e($field['key']) ?>">
 
-                                <?php if ($field['key'] === 'password'): ?>
-                                    <div class="password-field">
-                                        <input type="password"
-                                            name="password"
+                                    <?php if ($field['key'] === 'password'): ?>
+                                        <div class="password-field">
+                                            <input type="password"
+                                                name="current_password"
+                                                class="inline-input"
+                                                value=""
+                                                placeholder="Current password"
+                                                autocomplete="current-password"
+                                                required>
+                                            <button type="button"
+                                                class="btn-peek js-peek-input"
+                                                aria-pressed="false"
+                                                aria-label="Show current password"
+                                                title="Show current password">
+                                                <i class="ph ph-eye" aria-hidden="true"></i>
+                                            </button>
+                                        </div>
+                                        <div class="password-field">
+                                            <input type="password"
+                                                name="password"
+                                                class="inline-input"
+                                                value=""
+                                                placeholder="New password (min. 8 chars)"
+                                                minlength="8"
+                                                autocomplete="new-password"
+                                                required>
+                                            <button type="button"
+                                                class="btn-peek js-peek-input"
+                                                aria-pressed="false"
+                                                aria-label="Show new password"
+                                                title="Show new password">
+                                                <i class="ph ph-eye" aria-hidden="true"></i>
+                                            </button>
+                                        </div>
+                                        <p class="field-warning js-password-error" role="alert" style="margin: 4px 0 0; font-size: 0.8125rem; color: #b91c1c;"<?= $hasPassError ? '' : ' hidden' ?>>
+                                            <?= e($password_inline_error) ?>
+                                        </p>
+                                    <?php else: ?>
+                                        <input type="<?= e($field['type']) ?>"
+                                            name="<?= e($field['key']) ?>"
                                             class="inline-input"
-                                            value=""
-                                            placeholder="Min. 8 characters"
-                                            minlength="8"
-                                            autocomplete="new-password"
+                                            value="<?= e($field['raw']) ?>"
+                                            placeholder=""
                                             required>
-                                        <button type="button"
-                                            class="btn-peek js-peek-input"
-                                            aria-pressed="false"
-                                            aria-label="Show password"
-                                            title="Show password">
-                                            <i class="ph ph-eye" aria-hidden="true"></i>
-                                        </button>
-                                    </div>
-                                <?php else: ?>
-                                    <input type="<?= e($field['type']) ?>"
-                                        name="<?= e($field['key']) ?>"
-                                        class="inline-input"
-                                        value="<?= e($field['raw']) ?>"
-                                        placeholder=""
-                                        required>
-                                <?php endif; ?>
+                                    <?php endif; ?>
 
-                                <div class="inline-actions">
-                                    <button type="submit" class="btn-save-sm">Save</button>
-                                    <button type="button" class="btn-cancel-sm js-cancel-account">Cancel</button>
-                                </div>
-                            </form>
-                        </dd>
+                                    <div class="inline-actions">
+                                        <button type="submit" class="btn-save-sm">Save</button>
+                                        <button type="button" class="btn-cancel-sm js-cancel-account">Cancel</button>
+                                    </div>
+                                </form>
+                            </dd>
+                        <?php endif; ?>
                     </div>
                 <?php endforeach; ?>
             </dl>

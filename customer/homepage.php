@@ -129,36 +129,7 @@ $pageTitle = 'Sooma Wellness';
             <div class="offer-list">
 
                 <article class="offer-card">
-                    <img src="../assets/images/promo-summer.png" alt="Summer Day Out offer artwork">
-
-                    <div class="offer-details">
-                        <h3>Summer Day Out</h3>
-                        <p class="offer-date">June - August 2026</p>
-
-                        <p>
-                            Make your Pilates sessions even more memorable with your
-                            closest friends. With the Summer Day Out package, you
-                            and three friends can enjoy a full session led by a
-                            professional instructor in a comfortable, private studio.
-                        </p>
-
-                        <strong class="price">
-                            <img src="../assets/images/pricetag.svg" alt="">
-                            Only 400.000 / 4 Person
-                        </strong>
-
-                        <button type="button"
-                            class="button button-sage js-open-offer"
-                            data-code="SUMMER400"
-                            data-title="Summer Day Out"
-                            data-detail="Only Rp400.000 / 4 Person">
-                            Claim Offer Now
-                        </button>
-                    </div>
-                </article>
-
-                <article class="offer-card">
-                    <img src="../assets/images/promo-gen-z.png" alt="Calling All Gen Z offer artwork">
+                    <img src="../assets/images/promo-gen-z.jpg" alt="Calling All Gen Z offer artwork">
 
                     <div class="offer-details">
                         <h3>Calling All Gen Z</h3>

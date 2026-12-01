@@ -1,6 +1,6 @@
 body.instructor-list-page {
     --font-display: 'Playfair Display', Georgia, serif;
-    --instructor-control-h: 36px;
+    --instructor-control-h: 38px;
     --instructor-danger: #f2a2a2;
     --instructor-danger-ink: #6e2323;
     --instructor-sage-ink: #2f3b2e;
@@ -15,12 +15,12 @@ body.instructor-list-page {
 .instructor-page .instructor-subtitle {
     margin-top: 8px;
     font-family: var(--font-poppins);
-    font-size: 18px;
+    font-size: clamp(14px, 1.6vw, 18px);
     color: var(--dash-text);
 }
 
 .instructor-page .section-title {
-    margin-top: 48px;
+    margin-top: clamp(32px, 4vw, 48px);
 }
 
 .instructor-page .filter-bar {
@@ -63,15 +63,15 @@ body.instructor-list-page {
     display: grid;
     place-items: center;
     font-family: var(--font-display);
-    font-size: 64px;
+    font-size: clamp(44px, 5vw, 64px);
     color: rgba(62, 50, 43, 0.55);
 }
 
 .instructor-board {
     display: flex;
     align-items: center;
-    gap: 32px;
-    margin-top: 44px;
+    gap: clamp(20px, 2.8vw, 32px);
+    margin-top: clamp(28px, 3.8vw, 44px);
     padding-left: 24px;
 }
 
@@ -88,7 +88,7 @@ body.instructor-list-page {
     border-radius: 16px;
     box-shadow: none;
     cursor: pointer;
-    transition: color var(--dash-transition), border-color var(--dash-transition);
+    transition: color var(--dash-transition), border-color var(--dash-transition), background-color var(--dash-transition);
 }
 
 .instructor-add-btn svg {
@@ -115,9 +115,9 @@ body.instructor-list-page {
     flex: 1 1 0;
     min-width: 0;
     max-width: 100%;
-    padding: 28px 20px 44px;
-    margin: -28px -20px -44px;
+    padding: 12px 4px 24px;
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
     scroll-snap-type: x proximity;
     scrollbar-width: thin;
     scrollbar-color: var(--dash-sage) transparent;
@@ -140,7 +140,7 @@ body.instructor-list-page {
 
 .instructor-list {
     display: flex;
-    gap: 30px;
+    gap: clamp(18px, 2.5vw, 30px);
     margin: 0;
     padding: 0;
     list-style: none;
@@ -148,7 +148,7 @@ body.instructor-list-page {
 
 .instructor-list__item {
     flex: none;
-    width: clamp(260px, 26vw, 340px);
+    width: clamp(235px, 26vw, 340px);
     scroll-snap-align: start;
 }
 
@@ -157,7 +157,7 @@ body.instructor-list-page {
     flex-direction: column;
     align-items: center;
     width: 100%;
-    padding: 28px 28px 24px;
+    padding: clamp(20px, 2.4vw, 28px) clamp(20px, 2.4vw, 28px) clamp(18px, 2vw, 24px);
     font-family: var(--font-poppins);
     color: var(--dash-text);
     text-align: center;
@@ -191,21 +191,22 @@ body.instructor-list-page {
 }
 
 .instructor-card__name {
-    margin-top: 18px;
-    font-size: 18px;
+    margin-top: clamp(14px, 1.6vw, 18px);
+    font-size: clamp(15.5px, 1.5vw, 18px);
     font-weight: 700;
     line-height: 1.3;
 }
 
 .instructor-card__title {
-    font-size: 18px;
+    font-size: clamp(14px, 1.4vw, 18px);
     font-weight: 400;
     line-height: 1.3;
+    color: var(--dash-muted);
 }
 
 .instructor-page .instructor-empty {
-    padding: 56px 24px;
-    font-size: 16px;
+    padding: clamp(36px, 5vw, 56px) 24px;
+    font-size: clamp(14px, 1.4vw, 16px);
     color: var(--dash-muted);
 }
 
@@ -213,12 +214,13 @@ body.instructor-list-page {
     position: relative;
     display: grid;
     width: min(900px, 100%);
-    max-height: calc(100vh - 48px);
-    overflow: auto;
+    max-height: 90dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     font-family: var(--font-montserrat);
     color: var(--dash-taupe);
     background: var(--dash-bg);
-    border-radius: var(--instructor-radius-modal);
+    border-radius: clamp(18px, 2.5vw, var(--instructor-radius-modal));
     box-shadow: 0 12px 48px rgba(0, 0, 0, 0.25);
     transform: translateY(14px) scale(0.98);
     transition: transform var(--dash-transition);
@@ -229,6 +231,35 @@ body.instructor-list-page {
 }
 
 .instructor-modal:focus {
+    outline: none;
+}
+
+.instructor-modal__close {
+    position: absolute;
+    top: 16px;
+    right: 18px;
+    z-index: 10;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    font-size: 24px;
+    line-height: 1;
+    color: var(--dash-taupe);
+    background: rgba(255, 255, 255, 0.85);
+    border: 0;
+    border-radius: 50%;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+    cursor: pointer;
+    transition: background-color var(--dash-transition), transform var(--dash-transition);
+}
+
+.instructor-modal__close:hover,
+.instructor-modal__close:focus-visible {
+    background: #ffffff;
+    transform: rotate(90deg);
     outline: none;
 }
 
@@ -244,14 +275,16 @@ body.instructor-list-page {
 
 .instructor-modal .field-input {
     width: 100%;
+    min-width: 0;
     height: var(--instructor-control-h);
     padding: 0 12px;
+    box-sizing: border-box;
     font-family: var(--font-montserrat);
-    font-size: 13px;
+    font-size: clamp(13px, 1.3vw, 13.5px);
     color: var(--dash-text);
     background: var(--dash-card);
     border: 0;
-    border-radius: 6px;
+    border-radius: 8px;
     box-shadow: var(--instructor-shadow-input);
     transition: box-shadow var(--dash-transition);
 }
@@ -299,7 +332,7 @@ body.instructor-list-page {
     padding: 0;
     background: none;
     border: 0;
-    border-radius: 6px;
+    border-radius: 8px;
     cursor: pointer;
     appearance: none;
     -webkit-appearance: none;
@@ -311,12 +344,12 @@ body.instructor-list-page {
 
 .instructor-modal .color-picker::-webkit-color-swatch {
     border: 0;
-    border-radius: 6px;
+    border-radius: 8px;
 }
 
 .instructor-modal .color-picker::-moz-color-swatch {
     border: 0;
-    border-radius: 6px;
+    border-radius: 8px;
 }
 
 .instructor-modal .color-picker:focus-visible {
@@ -337,8 +370,8 @@ body.instructor-list-page {
 
 .instructor-modal .btn-delete,
 .instructor-modal .btn-save {
-    height: var(--instructor-control-h);
-    min-width: 88px;
+    height: clamp(38px, 3.8vw, 42px);
+    min-width: 96px;
     padding: 0 18px;
     font-family: var(--font-montserrat);
     font-size: 13px;
@@ -437,7 +470,7 @@ body.instructor-list-page {
 }
 
 .instructor-modal__photo.is-missing::after {
-    font-size: 120px;
+    font-size: clamp(72px, 10vw, 120px);
 }
 
 .detail-photo__trigger {
@@ -488,12 +521,13 @@ body.instructor-list-page {
     display: flex;
     flex-direction: column;
     min-width: 0;
-    padding: 24px 40px 32px 36px;
+    padding: clamp(20px, 2.8vw, 28px) clamp(20px, 3.6vw, 40px) clamp(24px, 3vw, 32px);
 }
 
 .instructor-modal .detail-toolbar {
     display: flex;
     justify-content: flex-end;
+    padding-right: 42px;
 }
 
 .instructor-modal .coach-name-row {
@@ -506,7 +540,7 @@ body.instructor-list-page {
 
 .instructor-modal .coach-name {
     font-family: var(--font-display);
-    font-size: 34px;
+    font-size: clamp(24px, 3vw, 34px);
     font-weight: 400;
     line-height: 1.15;
     color: var(--dash-taupe);
@@ -521,7 +555,7 @@ body.instructor-list-page {
     min-width: 0;
     height: 44px;
     font-family: var(--font-display);
-    font-size: 22px;
+    font-size: clamp(18px, 2vw, 22px);
 }
 
 .instructor-modal .detail-meta {
@@ -548,7 +582,7 @@ body.instructor-list-page {
 .instructor-modal .profile-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 18px 32px;
+    gap: 16px 28px;
 }
 
 .instructor-modal .profile-item {
@@ -556,7 +590,7 @@ body.instructor-list-page {
 }
 
 .instructor-modal .profile-item dt {
-    font-size: 14px;
+    font-size: 13.5px;
     font-weight: 700;
 }
 
@@ -606,20 +640,20 @@ body.instructor-list-page {
 .instructor-add-layout {
     display: grid;
     grid-template-columns: minmax(0, 0.5fr) minmax(0, 1fr);
-    gap: 36px;
-    padding: 36px 44px 32px;
+    gap: clamp(24px, 3.2vw, 36px);
+    padding: clamp(24px, 3.2vw, 36px) clamp(20px, 4vw, 44px) clamp(24px, 3vw, 32px);
 }
 
 .instructor-add-layout__left {
     display: flex;
     flex-direction: column;
-    gap: 22px;
+    gap: 18px;
     min-width: 0;
 }
 
 .instructor-modal .instructor-add-title {
     font-family: var(--font-poppins);
-    font-size: 28px;
+    font-size: clamp(22px, 2.5vw, 28px);
     font-weight: 700;
     line-height: 1.2;
     color: var(--dash-taupe);
@@ -711,7 +745,7 @@ body.instructor-list-page {
 }
 
 .instructor-modal .form-field label {
-    font-size: 14px;
+    font-size: 13.5px;
     font-weight: 700;
 }
 
@@ -752,7 +786,6 @@ body.instructor-list-page {
 }
 
 @media (max-width: 760px) {
-
     .instructor-board {
         gap: 20px;
     }
@@ -764,8 +797,8 @@ body.instructor-list-page {
     }
 
     .instructor-add-btn svg {
-        width: 36px;
-        height: 36px;
+        width: 34px;
+        height: 34px;
     }
 
     .instructor-modal--detail,
@@ -781,28 +814,89 @@ body.instructor-list-page {
         padding: 20px 20px 24px;
     }
 
+    .instructor-modal .detail-toolbar {
+        padding-right: 0;
+    }
+
+    .instructor-modal__close {
+        top: 12px;
+        right: 12px;
+        width: 34px;
+        height: 34px;
+        font-size: 22px;
+    }
+
     .instructor-add-layout {
-        gap: 24px;
-        padding: 24px 20px;
+        gap: 20px;
+        padding: 22px 20px 24px;
     }
 
     .instructor-modal .upload-box {
-        min-height: 220px;
+        min-height: 200px;
     }
 
     .instructor-modal .profile-grid,
     .instructor-modal .form-row,
-    .instructor-modal .meta-row {
+    .instructor-modal .meta-row,
+    .instructor-modal .detail-meta {
         grid-template-columns: 1fr;
+        gap: 12px;
     }
 
-    .instructor-modal .form-row--end .modal-actions {
-        justify-content: flex-start;
+    .instructor-modal .form-row--end .modal-actions,
+    .instructor-modal .instructor-modal__actions {
+        width: 100%;
+        justify-content: stretch;
+    }
+
+    .instructor-modal .form-row--end .modal-actions button,
+    .instructor-modal .instructor-modal__actions button {
+        flex: 1 1 auto;
+    }
+}
+
+@media (max-width: 560px) {
+    .instructor-board {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 16px;
+        margin-top: 24px;
+    }
+
+    .instructor-add-btn {
+        width: 100%;
+        height: 54px;
+        border-width: 3px;
+        border-radius: 14px;
+    }
+
+    .instructor-add-btn svg {
+        width: 26px;
+        height: 26px;
+    }
+
+    .instructor-scroller {
+        flex: none;
+        width: 100%;
+        height: auto;
+        padding: 6px 2px 16px;
+    }
+
+    .instructor-list {
+        gap: 16px;
+    }
+
+    .instructor-list__item {
+        width: 240px;
+    }
+
+    .instructor-card {
+        padding: 18px 18px 16px;
+        border-radius: 20px;
     }
 }
 
 @media (prefers-reduced-motion: reduce) {
-
     .dash-modal-overlay .instructor-modal,
     .instructor-card,
     .instructor-card__photo img,
@@ -811,7 +905,8 @@ body.instructor-list-page {
     .detail-photo__badge,
     .instructor-modal .btn-delete,
     .instructor-modal .btn-save,
-    .instructor-modal .field-input {
+    .instructor-modal .field-input,
+    .instructor-modal__close {
         transition: none;
     }
 
