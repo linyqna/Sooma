@@ -253,9 +253,9 @@ $navbar_profile_href = 'profile.php';
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Caladea:wght@400&family=Montserrat:wght@400;500;600;700&family=Montserrat+Alternates:wght@400&family=Poppins:wght@400;600;700&display=swap" rel="stylesheet">
     <script src="https://unpkg.com/@phosphor-icons/web"></script>
-    <link rel="stylesheet" href="../assets/css/header.css">
-    <link rel="stylesheet" href="../assets/css/profile.css">
-    <link rel="stylesheet" href="../assets/css/footer.css">
+    <link rel="stylesheet" href="../assets/css/header.css?v=2">
+    <link rel="stylesheet" href="../assets/css/profile.css?v=2">
+    <link rel="stylesheet" href="../assets/css/footer.css?v=2">
 </head>
 
 <body>
@@ -494,7 +494,7 @@ $navbar_profile_href = 'profile.php';
 
     <?php include __DIR__ . '/../includes/footer.php'; ?>
 
-    <script src="../assets/js/profile.js" defer></script>
+    <script src="../assets/js/profile.js?v=2" defer></script>
 
 </body>
 

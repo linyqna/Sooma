@@ -56,9 +56,10 @@ ul { list-style: none; }
 .site-footer { --footer-mt: 115px; }
 
 .profile-page {
+    position: relative;
+    z-index: 1;
     width: min(1259px, 100% - 48px);
-    margin: 0 auto;
-    margin-top: 100px;
+    margin: 130px auto 0;
     padding-top: var(--profile-offset-top);
 }
 
@@ -443,7 +444,11 @@ select.inline-input { padding-right: 10px; cursor: pointer; }
     margin-top: 28px;
 }
 
-.menu-card { padding-top: 40px; }
+.menu-card {
+    position: relative;
+    z-index: 5;
+    padding: 40px 32px;
+}
 
 .menu-card__title {
     font-size: 30px;
@@ -455,17 +460,23 @@ select.inline-input { padding-right: 10px; cursor: pointer; }
 .menu-list {
     display: flex;
     flex-direction: column;
-    gap: 18px;
-    margin-top: 40px;
-    padding-left: 116px;
+    gap: 14px;
+    margin-top: 36px;
+    padding-left: 72px;
 }
 .menu-list__item a {
-    display: inline-flex;
+    position: relative;
+    z-index: 6;
+    display: flex;
     align-items: center;
     gap: 15px;
+    width: 100%;
+    padding: 6px 8px;
     font-size: 23px;
     font-weight: 400;
     color: var(--color-black);
+    cursor: pointer;
+    pointer-events: auto;
     transition: transform var(--transition), opacity var(--transition);
 }
 .menu-list__item a:hover,
@@ -494,8 +505,8 @@ select.inline-input { padding-right: 10px; cursor: pointer; }
     .profile-main { grid-template-columns: 1fr; gap: 28px; }
     .info-card    { padding: 40px 24px 32px 32px; }
     .info-card__title { max-width: calc(100% - 130px); font-size: 26px; }
-    .menu-card    { min-height: 0; padding-bottom: 36px; }
-    .menu-list    { padding-left: 32px; }
+    .menu-card    { min-height: 0; padding: 36px 24px; }
+    .menu-list    { padding-left: 16px; }
 
     .account-grid {
         grid-template-columns: 1fr;

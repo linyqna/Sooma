@@ -1,4 +1,8 @@
 <?php
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
 $pageTitle  = 'Class';
 $bodyClass  = 'class-page';
 $headerType = 'customer';
@@ -29,9 +33,6 @@ $tabs = [
 ];
 
 // Daftar kelas
-// 'types'  : dipakai untuk filter tab (ASUMSI — silakan sesuaikan)
-// 'badge'  : opsional, kosongkan ('') bila tidak ada
-// 'crop'   : true bila gambar di Figma di-crop/zoom (Prenatal Yoga & Mat Pilates)
 $classes = [
     [
         'slug'        => 'reformer-pilates',
@@ -79,7 +80,6 @@ $classes = [
     ],
 ];
 
-
 $active_tab = $_GET['type'] ?? 'all';
 if (!array_key_exists($active_tab, $tabs)) {
     $active_tab = 'all';
@@ -105,13 +105,13 @@ $visible_classes = array_filter(
         rel="stylesheet"
         type="text/css"
         href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/regular/style.css" />
-        <link rel="stylesheet" href="../assets/css/header.css">
-        <link rel="stylesheet" href="../assets/css/class.css">
-        <link rel="stylesheet" href="../assets/css/footer.css">
+    <link rel="stylesheet" href="../assets/css/header.css">
+    <link rel="stylesheet" href="../assets/css/class.css">
+    <link rel="stylesheet" href="../assets/css/footer.css">
 </head>
 
 <body>
-        <?php require_once '../includes/header.php'; ?>
+    <?php require_once '../includes/header.php'; ?>
     <main class="page">
 
         <section class="page-head">
@@ -169,9 +169,9 @@ $visible_classes = array_filter(
                 </article>
             <?php endforeach; ?>
         </section>
-        
+
     </main>
-            <?php require_once '../includes/footer.php'; ?>
+    <?php require_once '../includes/footer.php'; ?>
 
 </body>
 </html>
