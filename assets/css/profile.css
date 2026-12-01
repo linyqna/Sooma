@@ -533,3 +533,21 @@ select.inline-input { padding-right: 10px; cursor: pointer; }
     .menu-list__item a,
     .profile-card__avatar { transition: none; }
 }
+
+header,
+.site-header,
+.navbar-wrapper {
+    pointer-events: none;
+}
+
+header a,
+header button,
+header input,
+header .nav-pill,
+header .navbar,
+header .mobile-menu.is-open,
+.site-header a,
+.site-header button,
+.site-header .navbar {
+    pointer-events: auto;
+}

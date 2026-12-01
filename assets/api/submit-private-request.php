@@ -120,6 +120,152 @@ function sprIsPackageCompatible(array $pkg, string $targetCategory, string $targ
     return $pkgType === 'all' || $pkgType === $targetType;
 }
 
+function sprIsCoachAllowedForProgram(PDO $pdo, string $coachName, string $targetProgram): bool
+{
+    $clean = strtolower(trim((string) preg_replace('/^coach\s+/i', '', $coachName)));
+    if ($clean === '' || str_contains($clean, 'any available')) {
+        return true;
+    }
+
+    // Aturan studio: Grace khusus Reformer Pilates, sedangkan Alifa/Bintari/Ulung untuk Regular Yoga
+    if (str_contains($clean, 'grace')) {
+        return $targetProgram === 'reformer_pilates';
+    }
+    if (str_contains($clean, 'alifa') || str_contains($clean, 'bintari') || str_contains($clean, 'ulung')) {
+        return $targetProgram === 'regular_yoga';
+    }
+
+    // Fallback cek spesialisasi di tabel instructors jika ada coach baru
+    try {
+        $st = $pdo->prepare("
+            select coalesce(
+                       nullif(trim(to_jsonb(i)->>'specialization'), ''),
+                       nullif(trim(to_jsonb(i)->>'specialty'), ''),
+                       nullif(trim(to_jsonb(i)->>'class_category'), ''),
+                       ''
+                   ) as spec
+              from sooma_wellness.instructors i
+              join sooma_wellness.users u on u.user_id = i.user_id
+             where lower(trim(u.name)) like '%' || :cname || '%'
+             limit 1
+        ");
+        $st->execute([':cname' => $clean]);
+        $spec = sprNormalizeProgram((string) ($st->fetchColumn() ?: ''));
+        if (
+            in_array($spec, ['reformer_pilates', 'regular_yoga'], true) &&
+            in_array($targetProgram, ['reformer_pilates', 'regular_yoga'], true)
+        ) {
+            return $spec === $targetProgram;
+        }
+    } catch (Throwable $ignore) {
+    }
+
+    return true;
+}
+
+function sprValidateCoachAndAvailability(
+    PDO $pdo,
+    string $coachInput,
+    string $targetProgram,
+    string $dateStr,
+    string $startTimeStr,
+    string $endTimeStr
+): array {
+    $clean = trim((string) preg_replace('/^coach\s+/i', '', $coachInput));
+    if ($clean === '' || str_contains(strtolower($clean), 'any available')) {
+        return [
+            'ok'            => true,
+            'coach_label'   => 'Any Available Coach',
+            'instructor_id' => null,
+        ];
+    }
+
+    if (!sprIsCoachAllowedForProgram($pdo, $clean, $targetProgram)) {
+        $programLabel = $targetProgram === 'regular_yoga' ? 'Regular Yoga' : 'Reformer Pilates';
+        return [
+            'ok'      => false,
+            'status'  => 422,
+            'message' => 'Coach ' . $clean . ' is not available for ' . $programLabel . ' classes.',
+        ];
+    }
+
+    $st = $pdo->prepare("
+        select i.instructor_id,
+               u.name as coach_name,
+               coalesce(nullif(trim(to_jsonb(i)->>'status'), ''), 'active') as status
+          from sooma_wellness.instructors i
+          join sooma_wellness.users u on u.user_id = i.user_id
+         where lower(trim(u.name)) = lower(:exact_name)
+            or lower(trim(u.name)) like '%' || lower(:like_name) || '%'
+         order by
+           case when lower(trim(u.name)) = lower(:exact_order) then 0 else 1 end,
+           i.instructor_id asc
+         limit 1
+    ");
+    $st->execute([
+        ':exact_name'  => $clean,
+        ':like_name'   => $clean,
+        ':exact_order' => $clean,
+    ]);
+    $inst = $st->fetch(PDO::FETCH_ASSOC);
+
+    if (!$inst) {
+        return [
+            'ok'      => false,
+            'status'  => 422,
+            'message' => 'Selected coach (' . $clean . ') was not found in our instructor roster.',
+        ];
+    }
+
+    if (strtolower((string) $inst['status']) !== 'active') {
+        return [
+            'ok'      => false,
+            'status'  => 422,
+            'message' => 'Coach ' . $inst['coach_name'] . ' is currently unavailable.',
+        ];
+    }
+
+    $dbCoachName = trim((string) $inst['coach_name']);
+
+    if (!sprIsCoachAllowedForProgram($pdo, $dbCoachName, $targetProgram)) {
+        $programLabel = $targetProgram === 'regular_yoga' ? 'Regular Yoga' : 'Reformer Pilates';
+        return [
+            'ok'      => false,
+            'status'  => 422,
+            'message' => 'Coach ' . $dbCoachName . ' is not available for ' . $programLabel . ' classes.',
+        ];
+    }
+
+    // Cek bentrok jadwal di class_schedules
+    $stConflict = $pdo->prepare("
+        select count(*)
+          from sooma_wellness.class_schedules cs
+         where cs.instructor_id = :iid
+           and cs.schedule_date = cast(:sdate as date)
+           and (cast(:stime as time) < cs.end_time and cast(:etime as time) > cs.start_time)
+    ");
+    $stConflict->execute([
+        ':iid'   => (int) $inst['instructor_id'],
+        ':sdate' => $dateStr,
+        ':stime' => $startTimeStr,
+        ':etime' => $endTimeStr,
+    ]);
+
+    if ((int) $stConflict->fetchColumn() > 0) {
+        return [
+            'ok'      => false,
+            'status'  => 409,
+            'message' => 'Coach ' . $dbCoachName . ' already has another class scheduled at this date and time.',
+        ];
+    }
+
+    return [
+        'ok'            => true,
+        'coach_label'   => $dbCoachName,
+        'instructor_id' => (int) $inst['instructor_id'],
+    ];
+}
+
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     sendJsonResponse(405, ['success' => false, 'message' => 'Method not allowed.']);
 }
@@ -175,6 +321,18 @@ try {
     $startDt  = new DateTimeImmutable($date . ' ' . $time, $studioTz);
 } catch (Throwable $dtErr) {
     sendJsonResponse(422, ['success' => false, 'message' => 'Invalid preferred date or time format.']);
+}
+
+$allowedSlots = [
+    '07:00', '08:00', '09:00', '10:00', '11:00', '12:00',
+    '13:00', '14:00', '15:00', '16:00', '17:00', '18:00', '19:00',
+];
+
+if (!in_array($startDt->format('H:i'), $allowedSlots, true)) {
+    sendJsonResponse(422, [
+        'success' => false,
+        'message' => 'Preferred time must be an exact hour between 07:00 and 19:00 WIB.',
+    ]);
 }
 
 $reqDay = new DateTimeImmutable($startDt->format('Y-m-d'), $studioTz);
@@ -254,7 +412,6 @@ try {
                 $pdo->exec("alter table sooma_wellness.request_classes add column if not exists {$colName} {$colDef}");
                 $addedAnyCol = true;
             } catch (Throwable $ignore) {
-                // Lanjut jika role database tidak memiliki izin ALTER TABLE
             }
         }
     }
@@ -264,7 +421,6 @@ try {
 
     $pdo->beginTransaction();
 
-    // 1. Cari class_id di master_classes
     $masterClass = null;
     $hasExplicitClassId = ($classIdRaw !== '' && ctype_digit($classIdRaw) && $classIdRaw !== $classIndexRaw);
 
@@ -319,7 +475,42 @@ try {
         ]);
     }
 
-    // 2. Ambil atau buat customer_id di sooma_wellness.customers
+    $qty = count($attendees);
+    $resolvedClassName = $className !== '' ? $className : (string) $masterClass['class_name'];
+    $resolvedCategory  = $category !== '' ? $category : trim((string) preg_replace('/^private\s+/i', '', $resolvedClassName));
+    $resolvedClassType = $qty > 1 ? 'Private Group' : 'Private';
+
+    $targetProgram = sprNormalizeProgram($resolvedCategory);
+    if (!in_array($targetProgram, ['reformer_pilates', 'regular_yoga'], true)) {
+        $targetProgram = sprNormalizeProgram($resolvedClassName);
+    }
+
+    if (!sprIsCoachAllowedForProgram($pdo, $coach, $targetProgram)) {
+        $pdo->rollBack();
+        sendJsonResponse(422, [
+            'success' => false,
+            'message' => 'Selected coach is not available for ' . $resolvedCategory . '.',
+        ]);
+    }
+
+    // Validasi coach ke database (keaktifan & ketersediaan jadwal)
+    $coachValidation = sprValidateCoachAndAvailability(
+        $pdo,
+        $coach,
+        $targetProgram,
+        $startDt->format('Y-m-d'),
+        $startDt->format('H:i:s'),
+        $endDt->format('H:i:s')
+    );
+
+    if (!$coachValidation['ok']) {
+        $pdo->rollBack();
+        sendJsonResponse((int) ($coachValidation['status'] ?? 422), [
+            'success' => false,
+            'message' => (string) $coachValidation['message'],
+        ]);
+    }
+
     $stCust = $pdo->prepare('select customer_id from sooma_wellness.customers where user_id = :uid limit 1');
     $stCust->execute([':uid' => $userId]);
     $customerId = $stCust->fetchColumn();
@@ -332,12 +523,7 @@ try {
         $customerId = (int) $customerId;
     }
 
-    // 3. Validasi paket aktif di sooma_wellness.user_packages (kuota baru dipotong di payment-private-request.php setelah Admin ACC)
-    $qty = count($attendees);
-    $resolvedClassName = $className !== '' ? $className : (string) $masterClass['class_name'];
-    $resolvedCategory  = $category !== '' ? $category : trim((string) preg_replace('/^private\s+/i', '', $resolvedClassName));
-    $resolvedClassType = $qty > 1 ? 'Private Group' : 'Private';
-
+    // Validasi paket aktif di sooma_wellness.user_packages
     if ($paymentMethod === 'package' && $packageId > 0) {
         $stPkg = $pdo->prepare("
             select up.user_package_id,
@@ -393,9 +579,9 @@ try {
         }
     }
 
-    // 4. Siapkan payload kolom untuk sooma_wellness.request_classes
     $medicalNotes  = !empty($medicalSummaryParts) ? implode('; ', $medicalSummaryParts) : null;
-    $coachText     = $coach !== '' ? $coach : 'Any Available Coach';
+    $coachText     = (string) $coachValidation['coach_label'];
+    $instructorId  = $coachValidation['instructor_id'];
     $resolvedLevel = $level;
 
     $columns = ['customer_id', 'class_id', 'preferred_date', 'preferred_time', 'medical_notes', 'status'];
@@ -413,6 +599,11 @@ try {
         $columns[] = 'preferred_coach';
         $holders[] = ':preferred_coach';
         $params[':preferred_coach'] = $coachText;
+    }
+    if (isset($availableCols['instructor_id']) && $instructorId !== null) {
+        $columns[] = 'instructor_id';
+        $holders[] = ':instructor_id';
+        $params[':instructor_id'] = $instructorId;
     }
     if (isset($availableCols['level'])) {
         $columns[] = 'level';
@@ -473,7 +664,6 @@ try {
 
     $pdo->commit();
 
-    // 5. Simpan ringkasan pengajuan terakhir ke session
     $defaultImage = stripos($resolvedCategory . ' ' . $resolvedClassName, 'yoga') !== false
         ? '../assets/images/class-yoga.jpg'
         : '../assets/images/class-pilates.jpg';

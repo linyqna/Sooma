@@ -288,7 +288,8 @@ body.admin-page {
 }
 
 .calendar-shell .calendar-days > *,
-.calendar-day {
+.calendar-day,
+.calendar-day-header {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -305,22 +306,26 @@ body.admin-page {
     white-space: nowrap;
 }
 
-.calendar-day span {
+.calendar-day span,
+.calendar-day-header span {
     font-weight: 600;
 }
 
 .calendar-shell .calendar-days > .is-today,
-.calendar-day.is-today {
+.calendar-day.is-today,
+.calendar-day-header.is-today {
     background: #d5ddd4;
 }
 
 .calendar-shell .calendar-days > .is-selected,
-.calendar-day.is-selected {
+.calendar-day.is-selected,
+.calendar-day-header.is-selected {
     background: #c9d3c8;
     box-shadow: inset 0 -3px 0 #7b8678;
 }
 
-.calendar-day:focus-visible {
+.calendar-day:focus-visible,
+.calendar-day-header:focus-visible {
     outline: 2px solid #435345;
     outline-offset: -3px;
 }
@@ -344,8 +349,8 @@ body.admin-page {
         repeating-linear-gradient(
             to right,
             transparent 0,
-            transparent calc(100% / var(--day-count) - 1px),
-            var(--grid-line) calc(100% / var(--day-count) - 1px),
+            transparent calc((100% / var(--day-count)) - 1px),
+            var(--grid-line) calc((100% / var(--day-count)) - 1px),
             var(--grid-line) calc(100% / var(--day-count))
         );
     box-shadow: 0 1px 2px #0003;
@@ -378,10 +383,10 @@ body.admin-page {
     position: absolute;
     z-index: 2;
 
-    top: calc(var(--start) * var(--row-h) + 2px);
-    height: calc(var(--len) * var(--row-h) - 4px);
-    left: calc((100% / var(--day-count)) * var(--col) + 2px);
-    width: calc(100% / var(--day-count) - 4px);
+    top: calc(var(--start) * var(--row-h) + 3px);
+    height: calc(var(--len) * var(--row-h) - 7px);
+    left: calc((100% / var(--day-count)) * var(--col) + 3px);
+    width: calc((100% / var(--day-count)) - 7px);
 
     display: flex;
     flex-direction: column;
@@ -389,7 +394,7 @@ body.admin-page {
     justify-content: center;
     gap: 2px;
 
-    padding: 4px 5px;
+    padding: 4px 6px;
     box-sizing: border-box;
 
     border-radius: 6px;
@@ -405,6 +410,16 @@ body.admin-page {
 
 .schedule-event:hover {
     filter: brightness(.95);
+}
+
+.schedule-event.is-past-due {
+    outline: 2px solid #b91c1c;
+    outline-offset: -2px;
+}
+
+.schedule-event.is-past-due small {
+    color: #7f1d1d;
+    font-weight: 700;
 }
 
 .schedule-event .event-title {
@@ -724,7 +739,8 @@ body.admin-page {
     }
 
     .calendar-shell .calendar-days > *,
-    .calendar-day {
+    .calendar-day,
+    .calendar-day-header {
         font-size: 12px;
     }
 

@@ -199,27 +199,38 @@ document.addEventListener('DOMContentLoaded', () => {
             }).join('')
         ).join('');
 
+        const maxGridEndHour = endHour + 1; // 20:00 (batas bawah baris 19:00)
+
         const eventsHtml = schedules
             .filter(item => weekDateStrings.includes(item.date))
             .map(item => {
                 const colIndex = weekDateStrings.indexOf(item.date);
-                const startFloat = timeToHoursFloat(item.startTime);
-                const endFloat = timeToHoursFloat(item.endTime);
+                const rawStart = timeToHoursFloat(item.startTime);
+                const rawEnd = timeToHoursFloat(item.endTime);
 
-                const startOffset = Math.max(0, startFloat - startHour);
-                const duration = Math.max(0.5, endFloat - startFloat);
+                const clampedStart = Math.max(startHour, Math.min(rawStart, maxGridEndHour - 0.5));
+                const clampedEnd = Math.max(clampedStart + 0.5, Math.min(rawEnd, maxGridEndHour));
+
+                const startOffset = clampedStart - startHour;
+                const duration = clampedEnd - clampedStart;
+
                 const instructorKey = String(item.instructor || '').trim().replace(/^coach\s+/i, '');
                 const bgColor = coachColors[instructorKey] || coachColors[item.instructor] || '#A3B2A1';
-                const isPrivate = String(item.classType || '').toLowerCase() === 'private';
+                const isPrivate = String(item.classType || '').toLowerCase().includes('private');
+                const isPastDue = isPrivate && Boolean(item.isPastDue || Number(item.pastDueCount || 0) > 0);
+
+                const statusText = isPastDue
+                    ? 'Paid Past Due'
+                    : `${item.bookedCount}/${item.memberSlot} Participants`;
 
                 return `
                     <div
-                        class="schedule-event${isPrivate ? ' is-private' : ''}"
+                        class="schedule-event${isPrivate ? ' is-private' : ''}${isPastDue ? ' is-past-due' : ''}"
                         data-schedule-id="${item.scheduleId}"
                         style="--col: ${colIndex}; --start: ${startOffset}; --len: ${duration}; --coach-color: ${bgColor};"
-                        title="${item.className}${isPrivate ? ' (Private)' : ''} - Coach ${item.instructor} (${item.startTime} - ${item.endTime})">
+                        title="${item.className}${isPrivate ? ' (Private)' : ''} - Coach ${item.instructor} (${item.startTime} - ${item.endTime}) • ${statusText}">
                         <div class="event-title">${item.className}${isPrivate ? ' &bull; Private' : ''}</div>
-                        <small>${item.bookedCount}/${item.memberSlot} Participants</small>
+                        <small>${statusText}</small>
                     </div>
                 `;
             }).join('');

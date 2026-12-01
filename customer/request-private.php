@@ -217,12 +217,12 @@ $classesList = [
 ];
 
 $coachesList = [
-    'Alifa',
-    'Bintari',
-    'Bunga',
-    'Grace',
-    'Ulung',
-    'Vanessa',
+    ['name' => 'Alifa',   'program' => 'regular_yoga'],
+    ['name' => 'Bintari', 'program' => 'regular_yoga'],
+    ['name' => 'Bunga',   'program' => 'reformer_pilates'],
+    ['name' => 'Grace',   'program' => 'reformer_pilates'],
+    ['name' => 'Ulung',   'program' => 'regular_yoga'],
+    ['name' => 'Vanessa', 'program' => 'reformer_pilates'],
 ];
 
 function rp_attendee_card($idx, array $a, bool $removable): void
@@ -310,7 +310,7 @@ $maxDate     = $maxDateObj->format('Y-m-d');
 $activeClass = $classesList[0];
 $initDateObj = $todayObj;
 
-$timeSlots   = ['07:00', '08:30', '10:00', '11:30', '13:00', '14:30', '16:00', '17:30', '19:00'];
+$timeSlots = ['07:00', '08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00', '18:00', '19:00'];
 $defaultSlot = '10:00';
 foreach ($timeSlots as $slot) {
     $slotDt = new DateTimeImmutable($minDate . ' ' . $slot, $studioTz);
@@ -378,7 +378,7 @@ require __DIR__ . '/../includes/header.php';
 
     <h1 class="bd-title">Request Private Session</h1>
 
-    <div class="bd-layout" id="rp-success-view"<?= $showSuccessOnLoad ? '' : ' hidden' ?>>
+    <div class="bd-layout" id="rp-success-view" <?= $showSuccessOnLoad ? '' : ' hidden' ?>>
         <div class="bd-left">
             <div class="bd-alert rp-alert--success">
                 <strong>Private Request Submitted!</strong> Your private session request is now waiting for studio admin confirmation.
@@ -475,7 +475,7 @@ require __DIR__ . '/../includes/header.php';
         </aside>
     </div>
 
-    <form id="rp-form" data-max="4" data-endpoint="../assets/api/submit-private-request.php"<?= $showSuccessOnLoad ? ' hidden' : '' ?>>
+    <form id="rp-form" data-max="4" data-endpoint="../assets/api/submit-private-request.php" <?= $showSuccessOnLoad ? ' hidden' : '' ?>>
         <div class="bd-layout">
             <div class="bd-left">
 
@@ -552,9 +552,9 @@ require __DIR__ . '/../includes/header.php';
                                         <label class="bd-label" for="rp-coach">Preferred Coach</label>
                                         <select class="bd-input rp-select" id="rp-coach" name="preferred_coach">
                                             <option value="">Any Available Coach</option>
-                                            <?php foreach ($coachesList as $coachName): ?>
-                                                <option value="<?= e($coachName) ?>">
-                                                    Coach <?= e($coachName) ?>
+                                            <?php foreach ($coachesList as $coachItem): ?>
+                                                <option value="<?= e($coachItem['name']) ?>" data-program="<?= e($coachItem['program']) ?>">
+                                                    Coach <?= e($coachItem['name']) ?>
                                                 </option>
                                             <?php endforeach; ?>
                                         </select>
