@@ -31,11 +31,11 @@ try {
             ? "EXISTS (
                 SELECT 1
                 FROM payments p
-                WHERE p.booking_id = bookings.booking_id
+                WHERE p.payment_id = bookings.payment_id
                   AND (
-                      LOWER(COALESCE(to_jsonb(p)->>'payment_status', to_jsonb(p)->>'status', '')) IN ('overdue', 'past_due', 'expired')
+                      LOWER(COALESCE(p.verification_status, to_jsonb(p)->>'payment_status', to_jsonb(p)->>'status', '')) IN ('overdue', 'past_due', 'expired')
                       OR (
-                          LOWER(COALESCE(to_jsonb(p)->>'payment_status', to_jsonb(p)->>'status', '')) NOT IN ('paid', 'verified', 'settled')
+                          LOWER(COALESCE(p.verification_status, to_jsonb(p)->>'payment_status', to_jsonb(p)->>'status', '')) NOT IN ('paid', 'verified', 'settled')
                           AND NULLIF(COALESCE(
                               to_jsonb(p)->>'payment_deadline',
                               to_jsonb(p)->>'due_date',
@@ -86,8 +86,8 @@ try {
                 LOWER(COALESCE(booking_status, '')) IN ('unpaid', 'pending', 'waiting_payment')
                 AND LOWER(COALESCE(to_jsonb(bookings)->>'payment_status', '')) NOT IN ('paid', 'verified', 'settled')
                 AND (
-                    (expires_at IS NOT NULL AND expires_at < NOW())
-                    OR NULLIF(COALESCE(
+                    NULLIF(COALESCE(
+                        to_jsonb(bookings)->>'expires_at',
                         to_jsonb(bookings)->>'payment_deadline',
                         to_jsonb(bookings)->>'due_date',
                         to_jsonb(bookings)->>'due_at',
@@ -231,7 +231,7 @@ try {
 
             $hasPaymentsTable = (bool) $pdo->query("SELECT to_regclass('sooma_wellness.payments')")->fetchColumn();
             $paymentStmt = $hasPaymentsTable
-                ? $pdo->prepare("SELECT * FROM payments WHERE booking_id = :booking_id")
+                ? $pdo->prepare("SELECT * FROM payments WHERE payment_id = :payment_id")
                 : null;
 
             $allOverdue = true;
@@ -252,12 +252,12 @@ try {
                     }
                 }
 
-                if (!$isBookingOverdue && $paymentStmt && isset($booking['booking_id'])) {
-                    $paymentStmt->execute([':booking_id' => $booking['booking_id']]);
+                if (!$isBookingOverdue && $paymentStmt && !empty($booking['payment_id'])) {
+                    $paymentStmt->execute([':payment_id' => $booking['payment_id']]);
                     $payments = $paymentStmt->fetchAll(PDO::FETCH_ASSOC);
 
                     foreach ($payments as $pay) {
-                        $pStatus = strtolower(trim((string) ($pay['payment_status'] ?? $pay['status'] ?? '')));
+                        $pStatus = strtolower(trim((string) ($pay['verification_status'] ?? $pay['payment_status'] ?? $pay['status'] ?? '')));
                         if (in_array($pStatus, ['overdue', 'past_due'], true)) {
                             $isBookingOverdue = true;
                             break;
@@ -284,18 +284,23 @@ try {
                 jsonResponse(false, 'Cannot delete schedule because there are already participants booked.', [], 409);
             }
 
-            $allBookingIdsStmt = $pdo->prepare("SELECT booking_id FROM bookings WHERE schedule_id = :schedule_id");
-            $allBookingIdsStmt->execute([':schedule_id' => $scheduleId]);
-            $allBookingIds = $allBookingIdsStmt->fetchAll(PDO::FETCH_COLUMN);
+            $allBookingsStmt = $pdo->prepare("SELECT booking_id, payment_id FROM bookings WHERE schedule_id = :schedule_id");
+            $allBookingsStmt->execute([':schedule_id' => $scheduleId]);
+            $allBookingRows = $allBookingsStmt->fetchAll(PDO::FETCH_ASSOC);
+
+            $allBookingIds = array_column($allBookingRows, 'booking_id');
+            $allPaymentIds = array_values(array_filter(array_column($allBookingRows, 'payment_id')));
 
             if (!empty($allBookingIds)) {
-                $placeholders = implode(',', array_fill(0, count($allBookingIds), '?'));
-                if ($hasPaymentsTable) {
-                    $delPayStmt = $pdo->prepare("DELETE FROM payments WHERE booking_id IN ($placeholders)");
-                    $delPayStmt->execute($allBookingIds);
-                }
-                $delBookStmt = $pdo->prepare("DELETE FROM bookings WHERE booking_id IN ($placeholders)");
+                $bookPlaceholders = implode(',', array_fill(0, count($allBookingIds), '?'));
+                $delBookStmt = $pdo->prepare("DELETE FROM bookings WHERE booking_id IN ($bookPlaceholders)");
                 $delBookStmt->execute($allBookingIds);
+            }
+
+            if ($hasPaymentsTable && !empty($allPaymentIds)) {
+                $payPlaceholders = implode(',', array_fill(0, count($allPaymentIds), '?'));
+                $delPayStmt = $pdo->prepare("DELETE FROM payments WHERE payment_id IN ($payPlaceholders)");
+                $delPayStmt->execute($allPaymentIds);
             }
         }
 
