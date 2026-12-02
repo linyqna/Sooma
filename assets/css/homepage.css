@@ -9,7 +9,6 @@
     --serif: "Playfair Display", Georgia, serif;
     --sans: "DM Sans", Arial, sans-serif;
 
-    /* Fluid typography: scales smoothly with viewport width. */
     --font-size-h2: clamp(28px, calc(2.963vw + 17.333px), 60px);
     --font-size-eyebrow: clamp(14px, calc(0.556vw + 12px), 20px);
     --font-size-intro-heading: clamp(32px, calc(4.259vw + 16.667px), 78px);
@@ -47,7 +46,6 @@ p {
     margin-top: 0;
 }
 
-/* Global H2 default. Use a more specific selector to customize individual headings. */
 h2 {
     font-family: var(--serif);
     font-size: var(--font-size-h2);
@@ -96,9 +94,6 @@ h2 {
     }
 }
 
-/* ==========================================================================
-   Hero Section
-   ========================================================================== */
 .hero {
     height: min(850px, 100vh);
     min-height: 650px;
@@ -167,7 +162,6 @@ h2 {
     flex-wrap: wrap;
 }
 
-/* Fluid sizing for the two hero CTA buttons. Existing padding and margins remain unchanged. */
 .hero-actions .button {
     width: clamp(122px, 17.222vw, 248px);
     height: clamp(42px, 4.167vw, 60px);
@@ -218,12 +212,8 @@ h2 {
     margin-right: auto;
 }
 
-/* ==========================================================================
-   Intro / About Section
-   ========================================================================== */
 .intro {
     display: grid;
-    /* At a 1440px viewport, the image column resolves to 552px. */
     grid-template-columns: minmax(0, 1fr) minmax(0, 42.6%);
     align-items: center;
     gap: clamp(28px, 4.5vw, 64px);
@@ -232,7 +222,6 @@ h2 {
 }
 
 .intro-copy {
-    /* Keep the text content inset evenly from both sides. */
     padding-left: 28px;
     padding-right: 28px;
     min-width: 0;
@@ -278,9 +267,6 @@ h2 {
     display: none;
 }
 
-/* ==========================================================================
-   Coaches Section
-   ========================================================================== */
 .coaches {
     text-align: center;
     padding-bottom: 78px;
@@ -313,9 +299,6 @@ h2 {
     margin-bottom: 8px;
 }
 
-/* ==========================================================================
-   Offers Section (Lebar sama dengan Footer max 1440px | Card 1312 x 609)
-   ========================================================================== */
 .offers {
     padding-bottom: 82px;
 }
@@ -424,12 +407,6 @@ h2 {
     line-height: 1;
 }
 
-/* ==========================================================================
-   Packages Section
-   - Padding kiri-kanan .package-body: 24px, margin/padding bawah: 24px
-   - Deskripsi di bawah h3: text-align: justify
-   - Tags: font-size 14px SemiBold, border sama rata (grid 1fr), menempel di bawah
-   ========================================================================== */
 .packages {
     padding-bottom: 65px;
 }
@@ -517,12 +494,6 @@ h2 {
     line-height: 1.2;
 }
 
-/* ==========================================================================
-   Studio Gallery
-   - Main image: up to 976 x 626px
-   - Side images: up to 592 x 360px
-   - Uses transform-only movement to avoid layout jumps during carousel changes
-   ========================================================================== */
 .studio-gallery {
     --gallery-main-width: min(976px, 67.78vw);
     --gallery-main-height: min(626px, 43.47vw);
@@ -633,7 +604,6 @@ h2 {
     top: clamp(24px, 5.5vw, 50px);
 }
 
-/* NEXT: right -> center, center -> left, left -> right (behind the cards). */
 .studio-gallery.is-next .gallery-left {
     z-index: 0;
     transform: translate3d(
@@ -657,7 +627,6 @@ h2 {
     transform: translate3d(-50%, -50%, 0) scale(1, 1);
 }
 
-/* PREVIOUS: left -> center, center -> right, right -> left (behind the cards). */
 .studio-gallery.is-prev .gallery-left {
     z-index: 3;
     transform: translate3d(-50%, -50%, 0) scale(1, 1);
@@ -689,9 +658,6 @@ h2 {
     }
 }
 
-/* ==========================================================================
-   Contact Section
-   ========================================================================== */
 .contact {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -848,9 +814,6 @@ h2 {
     object-fit: contain;
 }
 
-/* ==========================================================================
-   Responsive Breakpoints
-   ========================================================================== */
 @media (min-width: 1500px) {
     .hero-content {
         width: 90%;
@@ -1420,9 +1383,6 @@ h2 {
     }
 }
 
-/* ==========================================================================
-   Profile Avatar & Contact Form Overrides
-   ========================================================================== */
 .nav-profile,
 .profile-link {
     display: inline-flex;
@@ -1459,9 +1419,6 @@ h2 {
     background: #3e322b;
 }
 
-/* ==========================================================================
-   Voucher Claim Modal
-   ========================================================================== */
 .voucher-overlay {
     position: fixed;
     inset: 0;

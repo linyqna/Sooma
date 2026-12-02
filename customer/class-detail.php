@@ -1,4 +1,8 @@
 <?php
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
 $cancellation_default = 'Appointment cancelled within 12 hours of start time will be considered as late cancellation and credit(s) will not be refunded.';
 
 $classes_db = [
@@ -68,10 +72,16 @@ if ($class === null) {
     http_response_code(404);
 }
 
-$page_title = $class ? $class['title'] . ' — Sooma Wellness' : 'Class Not Found — Sooma Wellness';
-$page_desc  = $class ? $class['about'] : 'The class you are looking for could not be found.';
+$classUrl     = 'class.php';
+$page_title   = $class ? $class['title'] . ' — Sooma Wellness' : 'Class Not Found — Sooma Wellness';
+$page_desc    = $class ? $class['about'] : 'The class you are looking for could not be found.';
 
-$current_page = 'class.php';
+$pageTitle    = 'Class';
+$bodyClass    = 'class-detail-page';
+$headerType   = 'customer';
+$headerLogo   = 'black';
+$basePath     = '../assets/';
+$current_page = 'class';
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -85,20 +95,28 @@ $current_page = 'class.php';
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;700&family=Montserrat+Alternates:wght@400&display=swap" rel="stylesheet">
-      <link
+    <link
         rel="stylesheet"
         type="text/css"
         href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/regular/style.css" />
+    <link
+        rel="stylesheet"
+        href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
     <link rel="stylesheet" href="../assets/css/header.css">
     <link rel="stylesheet" href="../assets/css/class-detail.css">
     <link rel="stylesheet" href="../assets/css/footer.css">
 </head>
 
-<body>
+<body class="<?= e($bodyClass) ?>">
 
     <?php include __DIR__ . '/../includes/header.php'; ?>
 
-    <main class="class-page" >
+    <main class="class-page">
+
+        <a href="<?= e($classUrl) ?>" class="cd-back" id="cd-back-btn">
+            <span class="cd-back__icon"><i class="bi bi-chevron-left"></i></span>
+            <span>Class</span>
+        </a>
 
         <?php if ($class === null): ?>
 
@@ -107,25 +125,25 @@ $current_page = 'class.php';
                 <p class="class-notfound__text">
                     Sorry, we couldn't find the class you were looking for. It may have been moved or no longer available.
                 </p>
-                <a class="btn btn--primary" href="class.php">Back to Classes</a>
+                <a class="btn btn--primary" href="<?= e($classUrl) ?>">Back to Classes</a>
             </section>
 
         <?php else: ?>
 
-            <section class="class-hero" aria-labelledby="class-title" >
-                <div class="class-hero__info" >
+            <section class="class-hero" aria-labelledby="class-title">
+                <div class="class-hero__info">
                     <h1 class="class-hero__title" id="class-title"><?= e($class['title']) ?></h1>
 
                     <ul class="class-meta">
                         <li class="class-meta__item">
-                            <i class="ph ph-hourglass" style="font-size: 30px;"></i>
+                            <i class="ph ph-hourglass" aria-hidden="true"></i>
                             <div>
                                 <strong class="class-meta__label">Duration</strong>
                                 <span class="class-meta__value"><?= e($class['duration']) ?></span>
                             </div>
                         </li>
                         <li class="class-meta__item class-meta__item--level">
-                            <i class="ph ph-align-bottom" style="font-size: 30px;"></i>
+                            <i class="ph ph-align-bottom" aria-hidden="true"></i>
                             <div>
                                 <strong class="class-meta__label">Difficulty Level</strong>
                                 <span class="class-meta__value"><?= e($class['difficulty']) ?></span>
@@ -133,11 +151,10 @@ $current_page = 'class.php';
                         </li>
                     </ul>
 
-                    <a class="btn btn--primary class-hero__cta"
-                        href="timetable.php">Book Now</a>
+                    <a class="btn btn--primary class-hero__cta" href="timetable.php">Book Now</a>
                 </div>
 
-                <figure class="class-hero__media" style="margin-top: 25px;">
+                <figure class="class-hero__media">
                     <img src="<?= e($class['image']) ?>" alt="<?= e($class['title']) ?> class at Sooma Wellness">
                 </figure>
             </section>
@@ -160,7 +177,7 @@ $current_page = 'class.php';
 
                 <hr class="class-detail__divider">
 
-                <section class="detail-block detail-block--policy" aria-labelledby="policy-title" style="margin-bottom: 25px;">
+                <section class="detail-block detail-block--policy" aria-labelledby="policy-title">
                     <h2 class="detail-block__title" id="policy-title">Cancellation policy</h2>
                     <p class="detail-block__text"><?= e($class['cancellation_policy']) ?></p>
                 </section>

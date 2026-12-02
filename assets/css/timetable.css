@@ -4,44 +4,71 @@
   --tt-sage: #a3b2a1;
   --tt-blue: #cfe8ff;
   --tt-yellow: #ffdc9b;
+
+  --tt-container: 1320px;
+  --tt-gutter: clamp(12px, 3vw, 24px);
+  --tt-header-offset: 170px;
+
+  --tt-visible-days: 7;
+  --tt-nav-w: clamp(28px, 3.4vw, 48px);
+  --tt-card-h: clamp(76px, 6.5vw + 20px, 112px);
+  --tt-date-gap: clamp(6px, 1.1vw, 16px);
+  --tt-lift: -7px;
+  --tt-scale: 1.055;
+  --tt-lift-shadow: 5px;
+
   background: var(--tt-bg);
   color: var(--tt-ink);
   font-family: "Montserrat", sans-serif;
+  overflow-x: clip;
 }
 
 .timetable-main {
-  width: min(100% - 64px, 1320px);
+  width: min(100% - 2 * var(--tt-gutter), var(--tt-container));
   margin: 0 auto;
-  padding: 170px 0 100px;
+  padding: var(--tt-header-offset) 0 clamp(64px, 7vw, 100px);
+}
+
+.timetable-main > * {
+  min-width: 0;
 }
 
 .timetable-heading {
-  margin-bottom: 44px;
+  margin-bottom: clamp(28px, 3.2vw, 44px);
 }
 
 .timetable-heading h1 {
   margin: 0 0 6px;
-  font-size: 28px;
+  font-size: clamp(24px, 1vw + 14px, 28px);
   font-weight: 700;
+  line-height: 1.2;
 }
 
 .timetable-heading p {
-  font-size: 16px;
+  font-size: clamp(14px, 0.35vw + 11px, 16px);
+  line-height: 1.5;
 }
 
 .calendar-month-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
-  margin-bottom: 18px;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  margin-bottom: clamp(12px, 1.4vw, 18px);
 }
 
 .calendar-month-row h2 {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 24px;
+  margin: 0;
+  font-size: clamp(18px, 1vw + 10px, 24px);
+  line-height: 1.25;
+}
+
+.calendar-icon {
+  flex: 0 0 auto;
 }
 
 .private-request-btn {
@@ -54,35 +81,45 @@
   border: 1px solid #dedbd5;
   border-radius: 12px;
   background: #fff;
-  font: 600 16px "Montserrat", sans-serif;
+  color: inherit;
+  font-family: "Montserrat", sans-serif;
+  font-size: clamp(14px, 0.3vw + 12.5px, 16px);
   font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
   cursor: pointer;
+  transition: background-color 0.2s ease;
 }
 
 .private-request-btn:hover {
   background: #eae8e1;
 }
 
+.private-request-btn:focus-visible {
+  outline: 3px solid rgba(67, 53, 46, 0.35);
+  outline-offset: 3px;
+}
+
 .date-strip {
   display: grid;
-  grid-template-columns: 48px minmax(0, 1fr) 48px;
+  grid-template-columns: var(--tt-nav-w) minmax(0, 1fr) var(--tt-nav-w);
   align-items: center;
-  gap: 12px;
-  min-height: 132px;
-  padding: 12px 8px;
-  border: 1px solid rgba(255, 255, 255, .75);
-  border-radius: 24px;
+  gap: clamp(4px, 1vw, 12px);
+  min-height: calc(var(--tt-card-h) + 20px);
+  padding: clamp(8px, 1vw, 12px) clamp(2px, 0.6vw, 8px);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  border-radius: clamp(16px, 1.7vw, 24px);
 }
 
 .date-strip--moved {
   position: relative;
   z-index: 5;
   width: 100%;
-  margin: 0 0 18px;
+  margin: 0 0 clamp(14px, 1.3vw, 18px);
   background: var(--tt-bg);
 }
 
-.schedule-day>.date-strip {
+.schedule-day > .date-strip {
   flex: 0 0 auto;
 }
 
@@ -90,19 +127,28 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 64px;
+  justify-self: center;
+  width: 100%;
+  max-width: 44px;
+  height: clamp(48px, 4.4vw, 64px);
+  padding: 0;
   border: 0;
   background: transparent;
   cursor: pointer;
 }
 
+.date-nav-btn:focus-visible {
+  outline: 3px solid rgba(67, 53, 46, 0.35);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
 .chevron {
   display: block;
-  width: 20px;
-  height: 20px;
-  border-top: 3px solid #111;
-  border-right: 3px solid #111;
+  width: clamp(14px, 1.4vw, 20px);
+  height: clamp(14px, 1.4vw, 20px);
+  border-top: clamp(2px, 0.21vw, 3px) solid #111;
+  border-right: clamp(2px, 0.21vw, 3px) solid #111;
 }
 
 .chevron-left {
@@ -115,8 +161,8 @@
 
 .date-list {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(var(--tt-visible-days, 7), minmax(0, 1fr));
+  gap: var(--tt-date-gap);
 }
 
 .date-card {
@@ -126,9 +172,10 @@
   align-items: center;
   justify-content: center;
   min-width: 0;
-  height: 112px;
-  border: 2px solid var(--tt-sage);
-  border-radius: 8px;
+  height: var(--tt-card-h);
+  padding: 0 4px;
+  border: clamp(1px, 0.14vw, 2px) solid var(--tt-sage);
+  border-radius: clamp(6px, 0.55vw, 8px);
   background: transparent;
   color: var(--tt-ink);
   font: inherit;
@@ -136,8 +183,8 @@
   transform: translateY(0) scale(1);
   transform-origin: center;
   z-index: 1;
-  transition: transform .38s cubic-bezier(.22, .8, .25, 1), background-color .3s ease,
-    color .3s ease, border-color .3s ease, box-shadow .3s ease;
+  transition: transform 0.38s cubic-bezier(0.22, 0.8, 0.25, 1), background-color 0.3s ease,
+    color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
   will-change: transform;
 }
 
@@ -146,24 +193,24 @@
 .date-card:nth-child(5),
 .date-card:nth-child(6),
 .date-card:nth-child(7) {
-  background: rgba(163, 178, 161, .55);
+  background: rgba(163, 178, 161, 0.55);
 }
 
 .date-card:hover {
-  background: rgba(163, 178, 161, .75);
+  background: rgba(163, 178, 161, 0.75);
 }
 
 .date-card.selected {
-  transform: translateY(-7px) scale(1.055);
+  transform: translateY(var(--tt-lift)) scale(var(--tt-scale));
   z-index: 3;
   border-color: #7f9180;
   background: var(--tt-sage);
   color: #fff;
-  box-shadow: 0 5px 0 rgba(67, 53, 46, .24);
+  box-shadow: 0 var(--tt-lift-shadow) 0 rgba(67, 53, 46, 0.24);
 }
 
 .date-card:focus-visible {
-  outline: 3px solid rgba(67, 53, 46, .35);
+  outline: 3px solid rgba(67, 53, 46, 0.35);
   outline-offset: 4px;
 }
 
@@ -173,45 +220,48 @@
 }
 
 .date-day {
-  margin-bottom: 8px;
-  font-size: 18px;
+  margin-bottom: clamp(4px, 0.6vw, 8px);
+  font-size: clamp(12px, 0.5vw + 10px, 18px);
 }
 
 .date-number {
-  font-size: 30px;
+  font-size: clamp(22px, 1.1vw + 14px, 30px);
   line-height: 1;
 }
 
 .timetable-filters {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 28px;
-  margin: 20px 0 24px;
+  gap: clamp(10px, 2vw, 28px);
+  margin: clamp(14px, 1.4vw, 20px) 0 clamp(16px, 1.7vw, 24px);
 }
 
 .timetable-filters select {
   width: 100%;
-  height: 48px;
-  padding: 0 16px;
+  min-width: 0;
+  height: clamp(42px, 3.4vw, 48px);
+  padding: 0 clamp(10px, 1.1vw, 16px);
   border: 0;
   border-radius: 12px;
   outline-color: var(--tt-sage);
   background: #fff;
   color: #6f6a64;
-  font: 14px "Montserrat", sans-serif;
+  font-family: "Montserrat", sans-serif;
+  font-size: clamp(13px, 0.25vw + 11px, 14px);
+  text-overflow: ellipsis;
   cursor: pointer;
 }
 
 .timetable-divider {
   height: 1px;
-  margin: 0 28px 48px;
+  margin: 0 clamp(8px, 2vw, 28px) clamp(32px, 3.4vw, 48px);
   background: #cfcac1;
 }
 
 .schedule-list {
   display: flex;
   flex-direction: column;
-  gap: 76px;
+  gap: clamp(44px, 3.6vw + 24px, 76px);
 }
 
 .schedule-day {
@@ -224,7 +274,7 @@
   display: flex;
   align-items: baseline;
   gap: 10px;
-  font-size: 18px;
+  font-size: clamp(15px, 0.5vw + 11px, 18px);
   font-weight: 700;
 }
 
@@ -236,15 +286,17 @@
 
 .schedule-card {
   display: grid;
-  grid-template-columns: 115px 1fr 1fr 1.35fr 1.1fr 1fr .8fr 130px;
+  grid-template-columns:
+    115px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, 1.1fr)
+    minmax(0, 1fr) auto;
   align-items: center;
-  gap: 24px;
+  gap: clamp(12px, 1.7vw, 24px);
   min-height: 142px;
-  padding: 20px 28px;
+  padding: clamp(16px, 1.5vw, 20px) clamp(16px, 2vw, 28px);
   border: 1px solid #fff;
   border-radius: 14px;
-  background: rgba(255, 255, 255, .18);
-  box-shadow: 0 2px 2px rgba(0, 0, 0, .12);
+  background: rgba(255, 255, 255, 0.18);
+  box-shadow: 0 2px 2px rgba(0, 0, 0, 0.12);
 }
 
 .schedule-time {
@@ -252,7 +304,7 @@
   flex-direction: column;
   justify-content: center;
   min-height: 90px;
-  padding-right: 20px;
+  padding-right: clamp(12px, 1.4vw, 20px);
   border-right: 1px solid #d8d4cc;
   font-size: 12px;
   line-height: 1.5;
@@ -266,6 +318,7 @@
   min-width: 0;
   font-size: 12px;
   line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .detail-label {
@@ -280,8 +333,14 @@
   border: 0;
   border-radius: 14px;
   color: #43352e;
-  font: 16px "Montserrat", sans-serif;
+  font-family: "Montserrat", sans-serif;
+  font-size: clamp(14px, 0.3vw + 12.5px, 16px);
   cursor: pointer;
+}
+
+.schedule-action:focus-visible {
+  outline: 3px solid rgba(67, 53, 46, 0.35);
+  outline-offset: 3px;
 }
 
 .schedule-action.book {
@@ -289,7 +348,7 @@
 }
 
 .schedule-action.waitlist {
-  min-width: max-content;   
+  min-width: max-content;
   background: var(--tt-yellow);
 }
 
@@ -299,144 +358,8 @@
   font-size: 14px;
 }
 
-@media(max-width:1100px) {
-  .timetable-main {
-    width: min(100% - 40px, 1320px);
-  }
-
-  .date-list {
-    gap: 8px;
-  }
-
-  .schedule-card {
-    grid-template-columns: 100px repeat(3, minmax(0, 1fr));
-    gap: 20px;
-  }
-
-  .schedule-time {
-    grid-row: span 2;
-  }
-
-  .schedule-action {
-    justify-self: start;
-  }
-}
-
-@media(max-width:700px) {
-  .timetable-main {
-    width: calc(100% - 28px);
-    padding-top: 130px;
-  }
-
-  .timetable-heading {
-    margin-bottom: 28px;
-  }
-
-  .timetable-heading h1 {
-    font-size: 24px;
-  }
-
-  .calendar-month-row {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .calendar-month-row h2 {
-    font-size: 20px;
-  }
-
-  .date-strip {
-    grid-template-columns: 28px minmax(0, 1fr) 28px;
-    gap: 4px;
-    padding: 8px 2px;
-  }
-
-  .date-strip--moved {
-    margin-bottom: 14px;
-  }
-
-  .date-nav-btn {
-    width: 28px;
-  }
-
-  .chevron {
-    width: 14px;
-    height: 14px;
-  }
-
-  .date-list {
-    grid-template-columns: repeat(7, minmax(0, 1fr));
-    gap: 4px;
-  }
-
-  .date-card {
-    height: 78px;
-    border-width: 1px;
-    border-radius: 6px;
-  }
-
-  .date-day {
-    margin-bottom: 6px;
-    font-size: 11px;
-  }
-
-  .date-number {
-    font-size: 20px;
-  }
-
-  .timetable-filters {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-  }
-
-  .timetable-filters select {
-    height: 42px;
-    padding: 0 10px;
-    font-size: 12px;
-  }
-
-  .timetable-divider {
-    margin: 0 8px 32px;
-  }
-
-  .schedule-list {
-    gap: 44px;
-  }
-
-  .schedule-day-heading {
-    flex-wrap: wrap;
-    font-size: 15px;
-  }
-
-  .schedule-card {
-    grid-template-columns: 1fr 1fr;
-    gap: 18px 12px;
-    min-height: 0;
-    padding: 18px;
-  }
-
-  .schedule-time {
-    grid-column: 1/-1;
-    grid-row: auto;
-    min-height: 0;
-    padding: 0 0 12px;
-    border-right: 0;
-    border-bottom: 1px solid #d8d4cc;
-  }
-
-  .schedule-detail {
-    font-size: 11px;
-  }
-
-  .schedule-action {
-    grid-column: 1/-1;
-    justify-self: stretch;
-    width: 100%;
-  }
-}
-
 .schedule-day-enter {
-  animation: timetableDayEnter .38s ease both;
+  animation: timetableDayEnter 0.38s ease both;
 }
 
 @keyframes timetableDayEnter {
@@ -451,8 +374,112 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
+@media (max-width: 1100px) {
+  .schedule-card {
+    grid-template-columns: 100px repeat(3, minmax(0, 1fr));
+    gap: 20px;
+    min-height: 0;
+  }
 
+  .schedule-time {
+    grid-row: span 2;
+    min-height: 0;
+    align-self: stretch;
+  }
+
+  .schedule-action {
+    justify-self: start;
+  }
+}
+
+@media (max-width: 900px) {
+  .timetable-page {
+    --tt-header-offset: 130px;
+    --tt-visible-days: 5;
+  }
+}
+
+@media (max-width: 700px) {
+  .timetable-page {
+    --tt-lift: -4px;
+    --tt-scale: 1.04;
+    --tt-lift-shadow: 3px;
+  }
+
+  .timetable-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .timetable-filters select:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  .schedule-day-heading {
+    flex-wrap: wrap;
+  }
+
+  .schedule-card {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px 12px;
+    padding: 18px;
+  }
+
+  .schedule-time {
+    grid-column: 1 / -1;
+    grid-row: auto;
+    align-self: auto;
+    padding: 0 0 12px;
+    border-right: 0;
+    border-bottom: 1px solid #d8d4cc;
+  }
+
+  .schedule-action {
+    grid-column: 1 / -1;
+    justify-self: stretch;
+    width: 100%;
+  }
+}
+
+@media (max-width: 600px) {
+  .timetable-page {
+    --tt-visible-days: 4;
+    --tt-date-gap: 8px;
+  }
+}
+
+@media (max-width: 560px) {
+  .calendar-month-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .private-request-btn {
+    width: 100%;
+  }
+}
+
+@media (max-width: 360px) {
+  .timetable-page {
+    --tt-visible-days: 3;
+    --tt-date-gap: 6px;
+  }
+
+  .date-card {
+    border-radius: 6px;
+  }
+
+  .schedule-card {
+    padding: 16px 14px;
+    gap: 16px 10px;
+  }
+
+  .schedule-action {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
   .date-card,
   .schedule-day-enter {
     transition: none;

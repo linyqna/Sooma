@@ -4,6 +4,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const scheduleList = document.getElementById("scheduleList");
   const dateStrip = document.querySelector(".date-strip");
   const timetableCalendar = document.querySelector(".timetable-calendar");
+  const prevBtn = document.getElementById("previousWeek");
+  const nextBtn = document.getElementById("nextWeek");
   const filters = {
     className: document.getElementById("classFilter"),
     level: document.getElementById("levelFilter"),
@@ -15,6 +17,15 @@ document.addEventListener("DOMContentLoaded", () => {
   let weekStartDate = new Date();
   weekStartDate.setHours(0, 0, 0, 0);
   let selectedDate = new Date(weekStartDate);
+
+  const getVisibleDayCount = () => {
+    if (window.matchMedia("(max-width: 360px)").matches) return 3;
+    if (window.matchMedia("(max-width: 600px)").matches) return 4;
+    if (window.matchMedia("(max-width: 900px)").matches) return 5;
+    return 7;
+  };
+
+  let visibleDayCount = getVisibleDayCount();
 
   const pad = (n) => String(n).padStart(2, "0");
   const iso = (d) =>
@@ -73,10 +84,26 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function renderDates() {
+    visibleDayCount = getVisibleDayCount();
     dateList.innerHTML = "";
     monthLabel.textContent = monthText(weekStartDate);
 
-    for (let i = 0; i < 7; i++) {
+    if (prevBtn) {
+      prevBtn.setAttribute(
+        "aria-label",
+        visibleDayCount === 7
+          ? "Previous week"
+          : `Previous ${visibleDayCount} days`,
+      );
+    }
+    if (nextBtn) {
+      nextBtn.setAttribute(
+        "aria-label",
+        visibleDayCount === 7 ? "Next week" : `Next ${visibleDayCount} days`,
+      );
+    }
+
+    for (let i = 0; i < visibleDayCount; i++) {
       const date = new Date(weekStartDate);
       date.setDate(weekStartDate.getDate() + i);
 
@@ -265,7 +292,7 @@ document.addEventListener("DOMContentLoaded", () => {
               console.error(err);
               alert(
                 err.message ||
-                "Connection error while checking slot availability. Please try again.",
+                  "Connection error while checking slot availability. Please try again.",
               );
               actionBtn.disabled = false;
               actionBtn.textContent = originalText;
@@ -349,20 +376,45 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  document.getElementById("previousWeek").addEventListener("click", () => {
-    weekStartDate.setDate(weekStartDate.getDate() - 7);
+  prevBtn.addEventListener("click", () => {
+    const step = getVisibleDayCount();
+    weekStartDate.setDate(weekStartDate.getDate() - step);
     selectedDate = new Date(weekStartDate);
     renderDates();
     renderSchedules();
     moveDateStripToSelectedDay(true);
   });
-  document.getElementById("nextWeek").addEventListener("click", () => {
-    weekStartDate.setDate(weekStartDate.getDate() + 7);
+
+  nextBtn.addEventListener("click", () => {
+    const step = getVisibleDayCount();
+    weekStartDate.setDate(weekStartDate.getDate() + step);
     selectedDate = new Date(weekStartDate);
     renderDates();
     renderSchedules();
     moveDateStripToSelectedDay(true);
   });
+
+  window.addEventListener("resize", () => {
+    const nextCount = getVisibleDayCount();
+    if (nextCount === visibleDayCount) return;
+    visibleDayCount = nextCount;
+
+    const maxVisibleDate = new Date(weekStartDate);
+    maxVisibleDate.setDate(weekStartDate.getDate() + visibleDayCount - 1);
+    if (selectedDate > maxVisibleDate) {
+      weekStartDate = new Date(selectedDate);
+      weekStartDate.setDate(selectedDate.getDate() - (visibleDayCount - 1));
+    }
+
+    const wasMoved =
+      dateStrip && dateStrip.classList.contains("date-strip--moved");
+    renderDates();
+    renderSchedules();
+    if (wasMoved) {
+      moveDateStripToSelectedDay(false);
+    }
+  });
+
   Object.values(filters).forEach((select) =>
     select.addEventListener("change", () => {
       renderSchedules();
