@@ -26,6 +26,10 @@ try {
     ");
     $pdo->exec("
         ALTER TABLE sooma_wellness.packages
+        ADD COLUMN IF NOT EXISTS package_type VARCHAR(50) NOT NULL DEFAULT 'Group Class'
+    ");
+    $pdo->exec("
+        ALTER TABLE sooma_wellness.packages
         ADD COLUMN IF NOT EXISTS status VARCHAR(20) NOT NULL DEFAULT 'active'
     ");
     $pdo->exec("
@@ -147,6 +151,15 @@ function pm_fetch_dashboard_data(PDO $pdo): array
                coalesce(nullif(trim(p.package_code), ''), 'PKG-' || lpad(p.package_id::text, 3, '0')) as code,
                p.package_name as name,
                coalesce(nullif(trim(p.variant_label), ''), coalesce(p.total_sessions, 1)::text || ' Sessions') as variant,
+               CASE
+                   WHEN lower(coalesce(p.package_name, '') || ' ' || coalesce(p.package_code, '')) ~ '(private[- ]group|prvgrp|pg-)'
+                        AND coalesce(nullif(trim(p.package_type), ''), 'Group Class') = 'Group Class'
+                   THEN 'Private Group Class'
+                   WHEN lower(coalesce(p.package_name, '') || ' ' || coalesce(p.package_code, '')) ~ '(private|-prv-)'
+                        AND coalesce(nullif(trim(p.package_type), ''), 'Group Class') = 'Group Class'
+                   THEN 'Private Class'
+                   ELSE coalesce(nullif(trim(p.package_type), ''), 'Group Class')
+               END as package_type,
                p.class_id,
                coalesce(mc.class_name, 'All Classes') as category,
                coalesce(p.total_sessions, 1) as sessions,
@@ -159,7 +172,6 @@ function pm_fetch_dashboard_data(PDO $pdo): array
          ORDER BY p.package_id DESC
     ");
     $variants = $stmtVar ? $stmtVar->fetchAll(PDO::FETCH_ASSOC) : [];
-
     $stmtCat = $pdo->query("
         SELECT class_id, class_name
           FROM sooma_wellness.master_classes
@@ -380,16 +392,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($action === 'save_variant') {
-        $packageId   = (int) ($input['id'] ?? 0);
-        $name        = trim((string) ($input['name'] ?? ''));
-        $variant     = trim((string) ($input['variant'] ?? ''));
-        $classIdIn   = (int) ($input['class_id'] ?? 0);
-        $category    = trim((string) ($input['category'] ?? ''));
-        $sessions    = (int) ($input['sessions'] ?? 0);
-        $validity    = (int) ($input['validity'] ?? 0);
-        $price       = (float) ($input['price'] ?? 0);
-        $status      = strtolower(trim((string) ($input['status'] ?? 'active'))) === 'inactive' ? 'inactive' : 'active';
-        $description = trim((string) ($input['description'] ?? ''));
+        $packageId    = (int) ($input['id'] ?? 0);
+        $name         = trim((string) ($input['name'] ?? ''));
+        $variant      = trim((string) ($input['variant'] ?? ''));
+        $allowedTypes = ['Group Class', 'Private Class', 'Private Group Class'];
+        $packageType  = in_array(trim((string) ($input['package_type'] ?? '')), $allowedTypes, true)
+            ? trim((string) $input['package_type'])
+            : 'Group Class';
+        $classIdIn    = (int) ($input['class_id'] ?? 0);
+        $category     = trim((string) ($input['category'] ?? ''));
+        $sessions     = (int) ($input['sessions'] ?? 0);
+        $validity     = (int) ($input['validity'] ?? 0);
+        $price        = (float) ($input['price'] ?? 0);
+        $status       = strtolower(trim((string) ($input['status'] ?? 'active'))) === 'inactive' ? 'inactive' : 'active';
+        $description  = trim((string) ($input['description'] ?? ''));
 
         if ($name === '' || $sessions <= 0 || $validity <= 0 || $price < 0) {
             pm_json_response(['ok' => false, 'message' => 'Please fill in all required package variant fields properly.'], 422);
@@ -417,6 +433,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                        SET class_id       = :class_id,
                            package_name   = :name,
                            variant_label  = :variant,
+                           package_type   = :package_type,
                            package_price  = :price,
                            total_sessions = :sessions,
                            active_days    = :validity,
@@ -425,15 +442,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                      WHERE package_id     = :id
                 ");
                 $stmtUpd->execute([
-                    ':class_id'    => $resolvedClassId,
-                    ':name'        => $name,
-                    ':variant'     => $variant,
-                    ':price'       => $price,
-                    ':sessions'    => $sessions,
-                    ':validity'    => $validity,
-                    ':status'      => $status,
-                    ':description' => $description !== '' ? $description : null,
-                    ':id'          => $packageId,
+                    ':class_id'     => $resolvedClassId,
+                    ':name'         => $name,
+                    ':variant'      => $variant,
+                    ':package_type' => $packageType,
+                    ':price'        => $price,
+                    ':sessions'     => $sessions,
+                    ':validity'     => $validity,
+                    ':status'       => $status,
+                    ':description'  => $description !== '' ? $description : null,
+                    ':id'           => $packageId,
                 ]);
                 $msg = 'Package variant updated.';
             } else {
@@ -444,6 +462,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         package_code,
                         package_name,
                         variant_label,
+                        package_type,
                         package_price,
                         total_sessions,
                         active_days,
@@ -454,6 +473,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         :code,
                         :name,
                         :variant,
+                        :package_type,
                         :price,
                         :sessions,
                         :validity,
@@ -462,15 +482,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     )
                 ");
                 $stmtIns->execute([
-                    ':class_id'    => $resolvedClassId,
-                    ':code'        => $pkgCode,
-                    ':name'        => $name,
-                    ':variant'     => $variant,
-                    ':price'       => $price,
-                    ':sessions'    => $sessions,
-                    ':validity'    => $validity,
-                    ':status'      => $status,
-                    ':description' => $description !== '' ? $description : null,
+                    ':class_id'     => $resolvedClassId,
+                    ':code'         => $pkgCode,
+                    ':name'         => $name,
+                    ':variant'      => $variant,
+                    ':package_type' => $packageType,
+                    ':price'        => $price,
+                    ':sessions'     => $sessions,
+                    ':validity'     => $validity,
+                    ':status'       => $status,
+                    ':description'  => $description !== '' ? $description : null,
                 ]);
                 $msg = 'New package variant added.';
             }
@@ -941,12 +962,21 @@ require_once __DIR__ . '/../includes/header.php';
                     </div>
 
                     <div class="pkg-field">
+                        <label for="pkgType" class="pkg-label">Class Type</label>
+                        <select id="pkgType" class="pkg-input" required>
+                            <option value="Group Class">Group Class</option>
+                            <option value="Private Class">Private Class</option>
+                            <option value="Private Group Class">Private Group Class</option>
+                        </select>
+                    </div>
+
+                    <div class="pkg-field">
                         <label for="pkgCategory" class="pkg-label">Class Category</label>
                         <select id="pkgCategory" class="pkg-input" required>
                             <?php if (!empty($initialDashboardData['categories'])): ?>
                                 <?php foreach ($initialDashboardData['categories'] as $cat): ?>
                                     <option value="<?= htmlspecialchars((string) $cat['class_name'], ENT_QUOTES, 'UTF-8') ?>"
-                                            data-class-id="<?= (int) $cat['class_id'] ?>">
+                                        data-class-id="<?= (int) $cat['class_id'] ?>">
                                         <?= htmlspecialchars((string) $cat['class_name'], ENT_QUOTES, 'UTF-8') ?>
                                     </option>
                                 <?php endforeach; ?>
@@ -973,7 +1003,7 @@ require_once __DIR__ . '/../includes/header.php';
                         <input type="number" id="pkgPrice" class="pkg-input" min="10000" step="5000" placeholder="550000" required>
                     </div>
 
-                    <div class="pkg-field">
+                    <div class="pkg-field pkg-field--full">
                         <label for="pkgStatus" class="pkg-label">Status</label>
                         <select id="pkgStatus" class="pkg-input" required>
                             <option value="active">Active</option>
