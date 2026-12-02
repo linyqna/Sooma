@@ -1,11 +1,11 @@
 :root {
-    --color-bg:            #f6f4ee;               /* background halaman (cream) */
-    --color-card:          #ffffff;               /* background card */
-    --color-text:          #3e322b;               /* teks utama (dark taupe) */
+    --color-bg:            #f6f4ee;
+    --color-card:          #ffffff;
+    --color-text:          #3e322b;
     --sage:                #A3B2A1;
-    --sage-dark:           #7b8678;               /* tombol (sage green) */
+    --sage-dark:           #7b8678;
     --color-sage-hover:    #8d9f8b;
-    --color-footer:        rgba(163, 178, 161, 0.87); /* overlay footer green */
+    --color-footer:        rgba(163, 178, 161, 0.87);
     --color-footer-border: rgba(62, 50, 43, 0.49);
     --color-footer-line:   rgba(62, 50, 43, 0.35);
     --color-btn-border:    rgba(255, 255, 255, 0.45);
@@ -15,10 +15,10 @@
     --font-nav:  'Montserrat Alternates', 'Montserrat', sans-serif;
 
     /* Layout */
-    --container:     1312px;  /* lebar konten (64px kiri/kanan di frame 1440) */
+    --container:     1312px;
     --header-width:  1320px;
-    --card-gap-x:    46px;    /* jarak horizontal antar card */
-    --card-gap-y:    87px;    /* jarak vertikal antar card */
+    --card-gap-x:    46px;
+    --card-gap-y:    87px;
     --radius-card:   12px;
     --radius-btn:    12px;
     --radius-footer: 18px;
@@ -66,11 +66,8 @@ h1, h2, h3, p {
     margin: 0;
 }
 
-/* ==========================================================================
-   Site Footer — Desktop (footer-main: 394px + footer-bottom: 66px = 460px)
-   ========================================================================== */
 .site-footer {
-    width: min(var(--container), calc(100% - 48px));
+    width: min(1440px, calc(100% - 48px));
     height: 460px;
     min-height: 460px;
     margin: 32px auto 28px;
@@ -95,13 +92,11 @@ h1, h2, h3, p {
     align-items: start;
 }
 
-/* Admin & Instructor: 2 kolom dengan posisi Quick Link sejajar Customer */
 .site-footer--admin .footer-main,
 .site-footer--instructor .footer-main {
     grid-template-columns: 1.35fr 1.85fr;
 }
 
-/* Kolom 1: Logo, Location, Operating Hours */
 .footer-brand {
     display: flex;
     flex-direction: column;
@@ -142,7 +137,6 @@ footer.site-footer .footer-brand .brand.footer-logo {
     margin-bottom: 3px;
 }
 
-/* Kolom 2 & 3: Quick Link & CTA */
 .footer-links,
 .footer-cta {
     padding-top: 18px;
@@ -210,7 +204,6 @@ footer.site-footer .footer-brand .brand.footer-logo {
     transform: translateY(-2px);
 }
 
-/* Baris Bawah: Tinggi Pas 66px & Garis Pemisah Sejajar Margin Konten */
 .footer-bottom {
     border-top: 1px solid var(--color-footer-line);
     display: flex;
@@ -234,9 +227,6 @@ footer.site-footer .footer-brand .brand.footer-logo {
     text-decoration: underline;
 }
 
-/* ==========================================================================
-   Tablet / Laptop Kecil (<= 960px)
-   ========================================================================== */
 @media (max-width: 960px) {
     .site-footer {
         height: auto;
@@ -264,12 +254,9 @@ footer.site-footer .footer-brand .brand.footer-logo {
     }
 }
 
-/* ==========================================================================
-   Semua Ukuran Mobile (<= 768px) — Jarak Luar 12px & Quick Link 2 Kolom
-   ========================================================================== */
 @media (max-width: 768px) {
     .site-footer {
-        width: calc(100% - 24px); /* Jarak luar kiri & kanan 12px */
+        width: calc(100% - 24px);
         min-height: unset;
         height: auto;
         margin: 20px auto 12px;
@@ -309,7 +296,6 @@ footer.site-footer .footer-brand .brand.footer-logo {
         padding-top: 0;
     }
 
-    /* Quick Link otomatis 2 kolom di semua ukuran mobile (<= 768px) */
     .footer-links {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -364,12 +350,9 @@ footer.site-footer .footer-brand .brand.footer-logo {
     }
 }
 
-/* ==========================================================================
-   Mobile Kecil / 320px–360px (<= 360px) — Tetap Jaga Jarak Luar Min 12px
-   ========================================================================== */
 @media (max-width: 360px) {
     .site-footer {
-        width: calc(100% - 24px); /* Kotak diperkecil agar jarak luar tetap min 12px */
+        width: calc(100% - 24px);
         margin: 12px auto 12px;
         border-radius: 14px;
     }

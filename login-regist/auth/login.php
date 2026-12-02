@@ -1,5 +1,7 @@
 <?php
-session_start();
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
 require_once dirname(__DIR__) . '/connection.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -85,13 +87,12 @@ try {
             break;
 
         case 'customer':
-            header('Location: /customer/homepage.php');
-            exit;
+            header('Location: ../../customer/homepage.php');
+            break;
     }
     exit;
-} catch (PDOException $e) {
-    echo '<pre>';
-    echo 'LOGIN ERROR: ' . $e->getMessage();
-    echo '</pre>';
+} catch (Throwable $e) {
+    error_log('LOGIN ERROR: ' . $e->getMessage());
+    header('Location: ../index.php?page=login&error=server');
     exit;
 }
