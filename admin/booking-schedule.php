@@ -334,6 +334,68 @@ try {
         jsonResponse(false, 'Please check all schedule fields (ensure End Time is after Start Time).', [], 422);
     }
 
+    // Pastikan timezone WIB konsisten
+    $tz = new DateTimeZone('Asia/Jakarta');
+    $nowWib = new DateTimeImmutable('now', $tz);
+    $scheduleStartDt = DateTimeImmutable::createFromFormat('Y-m-d H:i', "{$date} {$startTime}", $tz);
+
+    if (!$scheduleStartDt) {
+        jsonResponse(false, 'Invalid schedule date or start time.', [], 422);
+    }
+
+    $isPrivateClass = stripos($classType, 'private') !== false;
+    $minLeadSeconds = $isPrivateClass ? 0 : (24 * 3600); // Kelas reguler butuh minimal 24 jam sebelum mulai
+
+    if ($action === 'create') {
+        if ($scheduleStartDt <= $nowWib) {
+            jsonResponse(false, 'Cannot create a schedule in the past.', [], 422);
+        }
+        if (!$isPrivateClass && ($scheduleStartDt->getTimestamp() - $nowWib->getTimestamp()) <= $minLeadSeconds) {
+            jsonResponse(
+                false,
+                'Group class schedules must be created at least 24 hours before start time so customers can book.',
+                [],
+                422
+            );
+        }
+    } elseif ($action === 'update') {
+        $scheduleId = filter_var($_POST['scheduleId'] ?? null, FILTER_VALIDATE_INT);
+        if (!$scheduleId) {
+            jsonResponse(false, 'Invalid schedule ID.', [], 400);
+        }
+
+        $existingStmt = $pdo->prepare("SELECT schedule_date, start_time FROM class_schedules WHERE schedule_id = :id");
+        $existingStmt->execute([':id' => $scheduleId]);
+        $existingRow = $existingStmt->fetch(PDO::FETCH_ASSOC);
+
+        if (!$existingRow) {
+            jsonResponse(false, 'Schedule not found.', [], 404);
+        }
+
+        $existingStartDt = DateTimeImmutable::createFromFormat(
+            'Y-m-d H:i',
+            $existingRow['schedule_date'] . ' ' . substr((string) $existingRow['start_time'], 0, 5),
+            $tz
+        );
+
+        if ($existingStartDt && $existingStartDt <= $nowWib) {
+            jsonResponse(false, 'Past or ongoing schedules cannot be modified.', [], 422);
+        }
+
+        if ($scheduleStartDt <= $nowWib) {
+            jsonResponse(false, 'Schedule start time cannot be moved to the past.', [], 422);
+        }
+
+        if (!$isPrivateClass && ($scheduleStartDt->getTimestamp() - $nowWib->getTimestamp()) <= $minLeadSeconds) {
+            jsonResponse(
+                false,
+                'Group class schedules must be at least 24 hours before start time.',
+                [],
+                422
+            );
+        }
+    }
+
     $scheduleIdForCheck = ($action === 'update') ? (int) ($_POST['scheduleId'] ?? 0) : 0;
     $conflictStmt = $pdo->prepare("
         SELECT COUNT(*) FROM class_schedules

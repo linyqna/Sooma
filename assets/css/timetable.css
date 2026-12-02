@@ -459,3 +459,38 @@
     animation: none;
   }
 }
+
+.schedule-action.unavailable {
+  background: #d5d2cc;
+  color: #6f6a64;
+  cursor: not-allowed;
+}
+
+.schedule-upcoming-note {
+  justify-self: end;
+  text-align: center;
+  color: var(--tt-ink);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.schedule-upcoming-note em {
+  font-style: italic;
+  font-weight: 600;
+}
+
+@media (max-width: 1100px) {
+  .schedule-upcoming-note {
+    justify-self: start;
+    text-align: left;
+  }
+}
+
+@media (max-width: 700px) {
+  .schedule-upcoming-note {
+    grid-column: 1 / -1;
+    justify-self: center;
+    text-align: center;
+    padding-top: 4px;
+  }
+}

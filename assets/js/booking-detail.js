@@ -603,8 +603,13 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             var result = await syncHoldQuantity(nextQty);
             if (result.status !== 'ok') {
-                alert(result.message || 'No more spots available in this class.');
-                max = count();
+                if (result.status === 'unavailable') {
+                    form.dataset.full = '1';
+                    showSlotModal('unavailable', result.message);
+                } else {
+                    alert(result.message || 'No more spots available in this class.');
+                    max = count();
+                }
                 addBtn.textContent = origText;
                 refresh();
                 return;
@@ -721,18 +726,33 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function showSlotModal(mode, text) {
         var isFull = mode === 'full';
+        var isUnavailable = mode === 'unavailable';
         lastFocus = document.activeElement;
-        slotTitle.textContent = isFull ? 'This slot is no longer available' : 'We could not verify your booking';
-        slotText.textContent = text || (isFull ?
-            'Oops, sorry! The last spot in your selected class has just been booked. Kindly choose another available class.' :
-            'Please try again in a moment.');
-        slotBack.hidden = !isFull;
-        slotRefresh.textContent = isFull ? 'Refresh Availability' : 'Try Again';
+
+        if (isUnavailable) {
+            slotTitle.textContent = 'Booking window closed';
+            slotText.textContent = text || 'Booking for this class is closed because it is outside the allowed booking window (H-3 up to 24 hours before class).';
+            slotBack.hidden = false;
+            slotRefresh.hidden = true;
+        } else {
+            slotRefresh.hidden = false;
+            slotTitle.textContent = isFull ? 'This slot is no longer available' : 'We could not verify your booking';
+            slotText.textContent = text || (isFull ?
+                'Oops, sorry! The last spot in your selected class has just been booked. Kindly choose another available class.' :
+                'Please try again in a moment.');
+            slotBack.hidden = !isFull;
+            slotRefresh.textContent = isFull ? 'Refresh Availability' : 'Try Again';
+        }
+
         slotRefresh.dataset.mode = mode;
         slotModal.hidden = false;
         slotModal.setAttribute('aria-hidden', 'false');
         document.body.classList.add('bd-modal-open');
-        slotRefresh.focus();
+        if (isUnavailable) {
+            slotBack.focus();
+        } else {
+            slotRefresh.focus();
+        }
     }
 
     function hideSlotModal() {
@@ -750,11 +770,13 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
     slotModal.addEventListener('click', function (e) {
-        if (e.target === slotModal) hideSlotModal();
+        if (e.target === slotModal && slotRefresh.dataset.mode !== 'unavailable') {
+            hideSlotModal();
+        }
     });
     document.addEventListener('keydown', function (e) {
         if (slotModal.hidden) return;
-        if (e.key === 'Escape') {
+        if (e.key === 'Escape' && slotRefresh.dataset.mode !== 'unavailable') {
             hideSlotModal();
         } else if (e.key === 'Tab') {
             var items = [slotBack, slotRefresh].filter(function (el) {
@@ -865,7 +887,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 setChecking(false);
 
-                if (d.status === 'full') {
+                if (d.status === 'unavailable') {
+                    form.dataset.full = '1';
+                    refresh();
+                    showSlotModal('unavailable', d.message);
+                } else if (d.status === 'full') {
                     showSlotModal('full', d.message);
                 } else if (d.status === 'unauthenticated' && d.redirect) {
                     window.location.href = d.redirect + (d.redirect.indexOf('?') > -1 ? '&' : '?') +

@@ -4,6 +4,9 @@ document.addEventListener("DOMContentLoaded", () => {
   const scheduleList = document.getElementById("scheduleList");
   const dateStrip = document.querySelector(".date-strip");
   const timetableCalendar = document.querySelector(".timetable-calendar");
+  const prevWeekBtn = document.getElementById("previousWeek");
+  const nextWeekBtn = document.getElementById("nextWeek");
+
   const filters = {
     className: document.getElementById("classFilter"),
     level: document.getElementById("levelFilter"),
@@ -12,27 +15,46 @@ document.addEventListener("DOMContentLoaded", () => {
 
   let schedules = [];
 
-  let weekStartDate = new Date();
-  weekStartDate.setHours(0, 0, 0, 0);
+  const getTodayStart = () => {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d;
+  };
+
+  let weekStartDate = getTodayStart();
   let selectedDate = new Date(weekStartDate);
 
   const pad = (n) => String(n).padStart(2, "0");
   const iso = (d) =>
     `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+  const parseLocalDate = (dateStr) => {
+    const [y, m, d] = dateStr.split("-").map(Number);
+    const dt = new Date(y, m - 1, d);
+    dt.setHours(0, 0, 0, 0);
+    return dt;
+  };
+
+  const getStartDateTime = (item) => {
+    const [h = 0, m = 0, s = 0] = String(item.start || "00:00")
+      .split(":")
+      .map(Number);
+    return new Date(`${item.date}T${pad(h)}:${pad(m)}:${pad(s)}+07:00`);
+  };
+
   const timeText = (t) => {
     const [h, m] = t.split(":").map(Number);
     return `${pad(h)}.${pad(m)}`;
   };
+
   const isUpcomingSchedule = (item, now = new Date()) => {
     if (!item.date || !item.start) return false;
-    const [h = 0, m = 0, s = 0] = item.start.split(":").map(Number);
-    const startDateTime = new Date(
-      `${item.date}T${pad(h)}:${pad(m)}:${pad(s)}+07:00`,
-    );
-    return startDateTime > now;
+    return getStartDateTime(item) > now;
   };
+
   const monthText = (d) =>
     d.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+
   const longDate = (d) =>
     d.toLocaleDateString("en-US", {
       weekday: "short",
@@ -75,6 +97,14 @@ document.addEventListener("DOMContentLoaded", () => {
   function renderDates() {
     dateList.innerHTML = "";
     monthLabel.textContent = monthText(weekStartDate);
+
+    const todayStart = getTodayStart();
+    if (prevWeekBtn) {
+      const isAtCurrentWeek = weekStartDate.getTime() <= todayStart.getTime();
+      prevWeekBtn.disabled = isAtCurrentWeek;
+      prevWeekBtn.style.opacity = isAtCurrentWeek ? "0.35" : "1";
+      prevWeekBtn.style.cursor = isAtCurrentWeek ? "not-allowed" : "pointer";
+    }
 
     for (let i = 0; i < 7; i++) {
       const date = new Date(weekStartDate);
@@ -123,6 +153,41 @@ document.addEventListener("DOMContentLoaded", () => {
     return `booking-detail.php?${params.toString()}`;
   }
 
+  function getScheduleBookingState(item, now, todayStart) {
+    const startDateTime = getStartDateTime(item);
+    const msUntilStart = startDateTime.getTime() - now.getTime();
+    const hoursUntilStart = msUntilStart / (1000 * 60 * 60);
+
+    const scheduleDay = parseLocalDate(item.date);
+    const dayDiff = Math.round(
+      (scheduleDay.getTime() - todayStart.getTime()) / (1000 * 60 * 60 * 24),
+    );
+
+    if (dayDiff > 3) {
+      const daysUntilOpen = dayDiff - 3;
+      return {
+        mode: "upcoming",
+        daysUntilOpen,
+      };
+    }
+
+    if (hoursUntilStart <= 24) {
+      return {
+        mode: "unavailable",
+      };
+    }
+
+    if (item.slot >= item.capacity) {
+      return {
+        mode: "full",
+      };
+    }
+
+    return {
+      mode: "bookable",
+    };
+  }
+
   function renderSchedules() {
     if (
       dateStrip &&
@@ -133,6 +198,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     scheduleList.innerHTML = "";
     const now = new Date();
+    const todayStart = getTodayStart();
 
     for (let i = 0; i < 7; i++) {
       const date = new Date(weekStartDate);
@@ -168,10 +234,26 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       dayItems.forEach((item) => {
-        const full = item.slot >= item.capacity;
-        const label = full ? "Fully Booked" : "Book Now";
+        const state = getScheduleBookingState(item, now, todayStart);
         const card = document.createElement("article");
         card.className = "schedule-card";
+
+        let actionHtml = "";
+        if (state.mode === "upcoming") {
+          const dayUnit = state.daysUntilOpen === 1 ? "day" : "days";
+          actionHtml = `
+            <div class="schedule-upcoming-note">
+              Upcoming in<br>
+              <em>${state.daysUntilOpen} ${dayUnit}</em>
+            </div>`;
+        } else if (state.mode === "unavailable") {
+          actionHtml = `<button class="schedule-action unavailable" type="button" disabled aria-disabled="true">Unavailable</button>`;
+        } else if (state.mode === "full") {
+          actionHtml = `<button class="schedule-action waitlist" type="button" disabled aria-disabled="true">Fully Booked</button>`;
+        } else {
+          actionHtml = `<button class="schedule-action book" type="button">Book Now</button>`;
+        }
+
         card.innerHTML = `
           <div class="schedule-time"><span>${timeText(item.start)} -</span><span>${timeText(item.end)} WIB</span></div>
           ${[
@@ -186,16 +268,31 @@ document.addEventListener("DOMContentLoaded", () => {
                 `<div class="schedule-detail"><span class="detail-label">${title}</span><span>${value}</span></div>`,
             )
             .join("")}
-          <button class="schedule-action ${full ? "waitlist" : "book"}" type="button" ${full ? 'disabled aria-disabled="true"' : ""}>${label}</button>`;
+          ${actionHtml}`;
 
-        const actionBtn = card.querySelector("button");
-        const slotValueEl = card.querySelector(
-          ".schedule-detail:last-of-type span:last-child",
-        );
+        if (state.mode === "bookable") {
+          const actionBtn = card.querySelector("button");
+          const slotValueEl = card.querySelector(
+            ".schedule-detail:last-of-type span:last-child",
+          );
 
-        if (!full) {
           actionBtn.addEventListener("click", async () => {
             if (actionBtn.disabled) return;
+
+            // Cek ulang batas 24 jam tepat sebelum klik diproses
+            const currentHoursLeft =
+              (getStartDateTime(item).getTime() - Date.now()) / (1000 * 60 * 60);
+            if (currentHoursLeft <= 24) {
+              actionBtn.textContent = "Unavailable";
+              actionBtn.classList.remove("book");
+              actionBtn.classList.add("unavailable");
+              actionBtn.disabled = true;
+              actionBtn.setAttribute("aria-disabled", "true");
+              alert(
+                "Booking for this class is closed because it starts in less than 24 hours.",
+              );
+              return;
+            }
 
             const originalText = actionBtn.textContent;
             actionBtn.disabled = true;
@@ -265,7 +362,7 @@ document.addEventListener("DOMContentLoaded", () => {
               console.error(err);
               alert(
                 err.message ||
-                "Connection error while checking slot availability. Please try again.",
+                  "Connection error while checking slot availability. Please try again.",
               );
               actionBtn.disabled = false;
               actionBtn.textContent = originalText;
@@ -349,20 +446,28 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  document.getElementById("previousWeek").addEventListener("click", () => {
+  prevWeekBtn.addEventListener("click", () => {
+    const todayStart = getTodayStart();
+    if (weekStartDate.getTime() <= todayStart.getTime()) return;
+
     weekStartDate.setDate(weekStartDate.getDate() - 7);
+    if (weekStartDate.getTime() < todayStart.getTime()) {
+      weekStartDate = new Date(todayStart);
+    }
     selectedDate = new Date(weekStartDate);
     renderDates();
     renderSchedules();
     moveDateStripToSelectedDay(true);
   });
-  document.getElementById("nextWeek").addEventListener("click", () => {
+
+  nextWeekBtn.addEventListener("click", () => {
     weekStartDate.setDate(weekStartDate.getDate() + 7);
     selectedDate = new Date(weekStartDate);
     renderDates();
     renderSchedules();
     moveDateStripToSelectedDay(true);
   });
+
   Object.values(filters).forEach((select) =>
     select.addEventListener("change", () => {
       renderSchedules();
@@ -373,6 +478,14 @@ document.addEventListener("DOMContentLoaded", () => {
   loadTimetableSchedules();
 
   setInterval(() => {
+    const todayStart = getTodayStart();
+    if (weekStartDate.getTime() < todayStart.getTime()) {
+      weekStartDate = new Date(todayStart);
+      if (selectedDate.getTime() < todayStart.getTime()) {
+        selectedDate = new Date(todayStart);
+      }
+      renderDates();
+    }
     const wasMoved =
       dateStrip && dateStrip.classList.contains("date-strip--moved");
     renderSchedules();

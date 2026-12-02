@@ -423,6 +423,16 @@ if (!$class) {
     exit;
 }
 
+$initialWindowErr = bd_validate_booking_window(
+    (string) $class['query']['date'],
+    (string) $class['query']['start'],
+    (string) $class['type']
+);
+if ($initialWindowErr !== null) {
+    header('Location: ' . $timetableUrl);
+    exit;
+}
+
 $packages = bd_get_packages($currentUser['id']);
 
 $scheduleId          = 0;
@@ -434,7 +444,6 @@ $hasAcceptedPrivate  = false;
 $customerBirthdate   = $currentUser['birthdate'];
 $maxBookingLimit     = 2;
 $pdo                 = null;
-$scheduleId          = 0;
 
 try {
     $pdo = bd_pdo();
@@ -476,6 +485,31 @@ try {
 
     $scheduleId = (int) $schedule['id'];
     $class['query']['scheduleId'] = $scheduleId;
+
+    $dbScheduleDate = (string) ($schedule['schedule_date'] ?? $class['query']['date']);
+    $dbStartTime    = (string) ($schedule['start_time'] ?? $class['query']['start']);
+    $dbEndTime      = (string) ($schedule['end_time'] ?? $class['query']['end']);
+    $dbClassType    = (string) ($schedule['class_type'] ?? $class['type']);
+
+    $class['query']['date']  = $dbScheduleDate;
+    $class['query']['start'] = $dbStartTime;
+    $class['query']['end']   = $dbEndTime;
+    $class['query']['type']  = $dbClassType;
+    $class['type']           = $dbClassType;
+
+    $dbDateObj = DateTime::createFromFormat('!Y-m-d', $dbScheduleDate);
+    if ($dbDateObj) {
+        $class['date'] = $dbDateObj->format('l, j F Y');
+    }
+    $class['time'] = str_replace(':', '.', $dbStartTime) . ' - ' . str_replace(':', '.', $dbEndTime) . ' WIB';
+
+    $dbWindowErr = bd_validate_booking_window($dbScheduleDate, $dbStartTime, $dbClassType);
+    if ($dbWindowErr !== null) {
+        $pdo->prepare("delete from sooma_wellness.slot_holds where schedule_id = :sid and user_id = :uid")
+            ->execute([':sid' => $scheduleId, ':uid' => $currentUser['id']]);
+        header('Location: ' . $timetableUrl);
+        exit;
+    }
 
     $customerId = bd_get_or_create_customer_id($pdo, $currentUser['id']);
 
@@ -873,7 +907,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit;
         }
         $errors['form'] = $result['message'] ?? 'Unable to continue. Please try again.';
-        if ($result['status'] === 'full') {
+        if (in_array($result['status'], ['full', 'unavailable'], true)) {
             $classFull = true;
         }
     } elseif (count($data['attendees']) > $maxBookingLimit) {
