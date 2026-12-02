@@ -78,7 +78,7 @@
 
         overlay.classList.add('is-open');
         overlay.setAttribute('aria-hidden', 'false');
-        body.scrollTop = 0;               
+        body.scrollTop = 0;
         closeBtn.focus({ preventScroll: true });
     }
 

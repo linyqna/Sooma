@@ -32,6 +32,7 @@ $stmt = $pdo->prepare("
            b.booking_status,
            p.payment_proof,
            p.verification_status,
+           coalesce(nullif(to_jsonb(p)->>'rejection_reason', ''), '') as rejection_reason,
            coalesce(nullif(to_jsonb(p)->>'admin_note', ''), nullif(to_jsonb(p)->>'rejection_reason', ''), '') as admin_note,
            cs.schedule_date as date,
            to_char(cs.start_time, 'HH24.MI') as time_start,
@@ -60,12 +61,30 @@ $attStmt = $pdo->prepare("
      order by attendee_id asc
 ");
 
+function txn_detect_reject_key(string $reasonRaw, string $noteRaw): string
+{
+    $haystack = strtolower(trim($reasonRaw . ' ' . $noteRaw));
+    if ($haystack === '') {
+        return '';
+    }
+    if (str_contains($haystack, 'wrong_receipt') || str_contains($haystack, 'nota salah') || str_contains($haystack, 'receipt')) {
+        return 'wrong_receipt';
+    }
+    if (str_contains($haystack, 'insufficient_funds') || str_contains($haystack, 'dana kurang') || str_contains($haystack, 'kurang')) {
+        return 'insufficient_funds';
+    }
+    if (str_contains($haystack, 'schedule_conflict') || str_contains($haystack, 'jadwal bentrok') || str_contains($haystack, 'bentrok')) {
+        return 'schedule_conflict';
+    }
+    return '';
+}
+
 $transactions = [];
 foreach ($dbRows as $r) {
     $bStatus = (string) $r['booking_status'];
     $vStatus = strtolower((string) ($r['verification_status'] ?? ''));
 
-    if ($vStatus === 'rejected' || $bStatus === 'rejected') {
+    if ($vStatus === 'rejected' || $bStatus === 'rejected' || $bStatus === 'payment_rejected') {
         $tabKey = 'history';
         $label  = 'Rejected';
     } elseif ($bStatus === 'expired') {
@@ -83,6 +102,19 @@ foreach ($dbRows as $r) {
     } else {
         $tabKey = 'unpaid';
         $label  = 'Waiting Payment';
+    }
+
+    $rejectKey = ($label === 'Rejected')
+        ? txn_detect_reject_key((string) ($r['rejection_reason'] ?? ''), (string) ($r['admin_note'] ?? ''))
+        : '';
+
+    $retryUrl   = '';
+    $retryLabel = '';
+    if (in_array($rejectKey, ['wrong_receipt', 'insufficient_funds'], true)) {
+        $retryUrl   = './payment.php?id=' . (int) $r['id'];
+        $retryLabel = ($rejectKey === 'wrong_receipt')
+            ? 'Upload Receipt Baru'
+            : 'Transfer Kekurangan & Upload Receipt';
     }
 
     $attStmt->execute([':bid' => $r['id']]);
@@ -103,6 +135,9 @@ foreach ($dbRows as $r) {
         'code'         => '#' . ltrim((string) $r['code'], '#'),
         'status'       => $tabKey,
         'status_label' => $label,
+        'reject_key'   => $rejectKey,
+        'retry_url'    => $retryUrl,
+        'retry_label'  => $retryLabel,
         'admin_note'   => (string) ($r['admin_note'] ?? ''),
         'date'         => $r['date'],
         'time_start'   => $r['time_start'],
@@ -175,6 +210,9 @@ foreach ($pkgStmt->fetchAll(PDO::FETCH_ASSOC) as $pr) {
         'code'         => '#' . ltrim((string) $pr['code'], '#'),
         'status'       => $tabKey,
         'status_label' => $label,
+        'reject_key'   => '',
+        'retry_url'    => '',
+        'retry_label'  => '',
         'admin_note'   => (string) ($pr['admin_note'] ?? ''),
         'date'         => $isoDate,
         'time_start'   => $timeStr,
@@ -268,6 +306,9 @@ foreach ($transactions as $t) {
         'attendees'        => $t['attendees'],
         'admin_note'       => $t['admin_note'] !== '' ? $t['admin_note'] : '-',
         'status_label'     => $t['status_label'],
+        'reject_key'       => $t['reject_key'],
+        'retry_url'        => $t['retry_url'],
+        'retry_label'      => $t['retry_label'],
     ];
 }
 $sidebar_current     = basename($_SERVER['SCRIPT_NAME'] ?? 'profile-transaction.php');
@@ -488,6 +529,9 @@ $navbar_profile_href = 'profile.php';
                                 <div class="info-row__text">
                                     <strong>Admin Note</strong>
                                     <span data-field="admin_note">-</span>
+                                    <div id="modalRejectActionWrap" style="margin-top: 10px;" hidden>
+                                        <a href="" id="modalRejectActionBtn" class="btn-show-details"></a>
+                                    </div>
                                 </div>
                             </div>
                         </li>
@@ -502,6 +546,41 @@ $navbar_profile_href = 'profile.php';
         <?=
         json_encode($modal_payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT)
         ?>
+    </script>
+    <script>
+        (function () {
+            var dataEl = document.getElementById('transactions-data');
+            var modalEl = document.getElementById('bookingModal');
+            if (!dataEl || !modalEl) return;
+
+            var payload = {};
+            try {
+                payload = JSON.parse(dataEl.textContent || '{}');
+            } catch (e) {
+                return;
+            }
+
+            document.addEventListener('click', function (ev) {
+                var btn = ev.target.closest('.js-show-details');
+                if (!btn) return;
+
+                var id = String(btn.getAttribute('data-id') || '');
+                var item = payload[id];
+                var wrap = document.getElementById('modalRejectActionWrap');
+                var link = document.getElementById('modalRejectActionBtn');
+                if (!wrap || !link) return;
+
+                if (item && item.retry_url && item.retry_label) {
+                    link.setAttribute('href', item.retry_url);
+                    link.textContent = item.retry_label;
+                    wrap.hidden = false;
+                } else {
+                    link.setAttribute('href', '');
+                    link.textContent = '';
+                    wrap.hidden = true;
+                }
+            });
+        })();
     </script>
     <script src="../assets/js/transaction.js" defer></script>
 

@@ -8,12 +8,14 @@
     waiting:   'Waiting Payment',
     verifying: 'Waiting Verification',
     expired:   'Payment Expired',
-    confirmed: 'Booking Confirmed'
+    confirmed: 'Booking Confirmed',
+    rejected:  'Payment Rejected'
   };
   var MAX_BYTES = parseInt(root.dataset.max, 10) || 5 * 1024 * 1024;
   var ALLOWED = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
 
   var status = root.dataset.status || 'waiting';
+  var canReupload = root.dataset.canReupload === '1';
   var badge = document.getElementById('pay-badge');
   var badgeText = document.getElementById('pay-badge-text');
   var countdown = document.getElementById('pay-countdown');
@@ -51,6 +53,10 @@
     if (!message) return;
     message.textContent = text || '';
     message.className = 'pay-message' + (type ? ' is-' + type : '');
+  }
+
+  function isActionAllowed() {
+    return status === 'waiting' || (status === 'rejected' && canReupload);
   }
 
   function setPackageControlsDisabled(disabled) {
@@ -103,17 +109,21 @@
     badge.className = 'pay-badge pay-badge--' + next;
     badgeText.textContent = STATUS[next] || '';
 
-    if (next !== 'waiting') lockUpload();
+    if (next !== 'waiting' && !(next === 'rejected' && canReupload)) {
+      lockUpload();
+    }
     if (next === 'expired') {
       stopTimer();
       countdown.textContent = '00:00';
       countdown.classList.remove('is-warning');
     }
-    if (next === 'verifying' || next === 'confirmed') {
+    if (next === 'verifying' || next === 'confirmed' || (next === 'rejected' && !canReupload)) {
       stopTimer();
       countdown.textContent = '--:--';
       countdown.classList.remove('is-warning');
-      enableFinishLink(next);
+      if (next === 'verifying' || next === 'confirmed') {
+        enableFinishLink(next);
+      }
     }
   }
 
@@ -179,7 +189,7 @@
   }
 
   function onSubmit(e) {
-    if (status !== 'waiting') { e.preventDefault(); return; }
+    if (!isActionAllowed()) { e.preventDefault(); return; }
     if (!fileInput.files || !fileInput.files[0]) {
       e.preventDefault();
       say('Please choose a payment receipt first.', 'error');
@@ -205,6 +215,8 @@
       })
       .then(function (data) {
         if (data.ok && data.httpOk) {
+          canReupload = false;
+          root.dataset.canReupload = '0';
           setStatus('verifying');
           fileSize.textContent = 'Submitted';
           say(data.message || 'Receipt uploaded.', 'success');
@@ -223,7 +235,7 @@
   }
 
   function handlePackagePayment(e) {
-    if (status !== 'waiting') {
+    if (!isActionAllowed()) {
       if (e) e.preventDefault();
       return;
     }
@@ -273,6 +285,8 @@
       })
       .then(function (data) {
         if ((data.ok || data.success) && data.httpOk) {
+          canReupload = false;
+          root.dataset.canReupload = '0';
           var nextSt = data.status === 'verifying' ? 'verifying' : 'confirmed';
           setStatus(nextSt);
           say(data.message || 'Package payment applied.', 'success');
@@ -301,7 +315,7 @@
     });
   }
 
-  if (packageBox && status === 'waiting') {
+  if (packageBox && isActionAllowed()) {
     setPackageControlsDisabled(false);
 
     if (packageSelect) {
@@ -316,7 +330,7 @@
     });
     packageCards.forEach(function (card) {
       card.addEventListener('click', function () {
-        if (status !== 'waiting') return;
+        if (!isActionAllowed()) return;
         selectedCardPackageId = card.dataset.packageId || '';
         packageCards.forEach(function (c) { c.classList.remove('is-selected', 'selected'); });
         card.classList.add('is-selected');
@@ -331,12 +345,12 @@
     }
   }
 
-  if (form && status === 'waiting') {
+  if (form && isActionAllowed()) {
     fileInput.addEventListener('change', onFileChosen);
     removeBtn.addEventListener('click', function () { clearPreview(); say('', ''); });
     form.addEventListener('submit', onSubmit);
     uploadBtn.addEventListener('keydown', function (e) {
-      if ((e.key === 'Enter' || e.key === ' ') && status === 'waiting') {
+      if ((e.key === 'Enter' || e.key === ' ') && isActionAllowed()) {
         e.preventDefault();
         fileInput.click();
       }

@@ -35,17 +35,36 @@ if (!isset($pdo) || !$pdo instanceof PDO) {
     sendJson(500, ['success' => false, 'message' => 'Database connection unavailable.']);
 }
 
-$rawId  = trim((string) ($_POST['booking_id'] ?? ''));
-$status = strtolower(trim((string) ($_POST['status'] ?? '')));
-$note   = trim((string) ($_POST['note'] ?? ''));
-$reason = trim((string) ($_POST['reason'] ?? ''));
+$rawId     = trim((string) ($_POST['booking_id'] ?? ''));
+$status    = strtolower(trim((string) ($_POST['status'] ?? '')));
+$note      = trim((string) ($_POST['note'] ?? ''));
+$rawReason = strtolower(trim((string) ($_POST['rejection_category'] ?? $_POST['reject_category'] ?? $_POST['reason'] ?? '')));
+
+$allowedReasons = [
+    'wrong_receipt'      => 'Nota Salah',
+    'insufficient_funds' => 'Dana Kurang',
+    'schedule_conflict'  => 'Jadwal Bentrok',
+];
+
+$reasonKey = '';
+if ($status === 'rejected') {
+    if (isset($allowedReasons[$rawReason])) {
+        $reasonKey = $rawReason;
+    } elseif (str_contains($rawReason, 'nota') || str_contains($rawReason, 'receipt')) {
+        $reasonKey = 'wrong_receipt';
+    } elseif (str_contains($rawReason, 'dana') || str_contains($rawReason, 'fund') || str_contains($rawReason, 'kurang')) {
+        $reasonKey = 'insufficient_funds';
+    } elseif (str_contains($rawReason, 'jadwal') || str_contains($rawReason, 'schedule') || str_contains($rawReason, 'bentrok') || str_contains($rawReason, 'conflict')) {
+        $reasonKey = 'schedule_conflict';
+    }
+}
 
 if ($rawId === '' || !in_array($status, ['confirmed', 'rejected'], true)) {
     sendJson(422, ['success' => false, 'message' => 'Invalid request parameters.']);
 }
 
-if ($status === 'rejected' && $reason === '') {
-    sendJson(422, ['success' => false, 'message' => 'Please provide a rejection reason.']);
+if ($status === 'rejected' && $reasonKey === '') {
+    sendJson(422, ['success' => false, 'message' => 'Please select a valid payment rejection category.']);
 }
 
 function getTableColumns(PDO $pdo, string $schema, string $table): array
@@ -64,9 +83,6 @@ try {
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     $pdo->exec('set search_path to sooma_wellness, public');
 
-    // =========================================================================
-    // KASUS A: Verifikasi Pengajuan Private Class (ID format: req-<request_id>)
-    // =========================================================================
     if (preg_match('/^req-(\d+)$/i', $rawId, $matches)) {
         $requestId = (int) $matches[1];
 
@@ -112,6 +128,7 @@ try {
         }
 
         if ($status === 'rejected') {
+            $reasonText = $note !== '' ? $note : ($allowedReasons[$reasonKey] ?? $rawReason);
             if (isset($reqCols['admin_note'])) {
                 $upd = $pdo->prepare("
                     update sooma_wellness.request_classes
@@ -119,7 +136,7 @@ try {
                            admin_note = :reason
                      where request_id = :rid
                 ");
-                $upd->execute([':reason' => $reason, ':rid' => $requestId]);
+                $upd->execute([':reason' => $reasonText, ':rid' => $requestId]);
             } else {
                 $upd = $pdo->prepare("
                     update sooma_wellness.request_classes
@@ -358,31 +375,86 @@ try {
             $pdo->prepare("
                 update sooma_wellness.payments
                    set verification_status = 'verified',
+                       rejection_reason = null,
                        verified_at = clock_timestamp(),
                        admin_note = coalesce(nullif(:note, ''), admin_note)
                  where payment_id = :pid
             ")->execute([':note' => $note, ':pid' => $paymentId]);
         }
+
+        $pdo->commit();
+        sendJson(200, [
+            'success'    => true,
+            'booking_id' => $bookingId,
+            'status'     => 'confirmed',
+        ]);
+    }
+
+    $reasonLabel = $allowedReasons[$reasonKey] ?? $rawReason;
+    $finalNote   = $note !== '' ? ($reasonLabel . ' - ' . $note) : $reasonLabel;
+
+    $pdo->prepare("
+        update sooma_wellness.bookings
+           set booking_status = 'payment_rejected',
+               updated_at = clock_timestamp()
+         where booking_id = :bid
+    ")->execute([':bid' => $bookingId]);
+
+    if ($paymentId !== null) {
+        $pdo->prepare("
+            update sooma_wellness.payments
+               set verification_status = 'rejected',
+                   rejection_reason = :rkey,
+                   admin_note = :note
+             where payment_id = :pid
+        ")->execute([
+            ':rkey' => $reasonKey,
+            ':note' => $finalNote,
+            ':pid'  => $paymentId,
+        ]);
     } else {
+        $insPay = $pdo->prepare("
+            insert into sooma_wellness.payments (
+                gross_amount,
+                payment_method,
+                verification_status,
+                rejection_reason,
+                admin_note,
+                uploaded_at
+            ) values (
+                0,
+                'qris',
+                'rejected',
+                :rkey,
+                :note,
+                clock_timestamp()
+            )
+            returning payment_id
+        ");
+        $insPay->execute([
+            ':rkey' => $reasonKey,
+            ':note' => $finalNote,
+        ]);
+        $newPaymentId = (int) $insPay->fetchColumn();
         $pdo->prepare("
             update sooma_wellness.bookings
-               set booking_status = 'rejected',
-                   updated_at = clock_timestamp()
+               set payment_id = :pid
              where booking_id = :bid
-        ")->execute([':bid' => $bookingId]);
-
-        if ($paymentId !== null) {
-            $pdo->prepare("
-                update sooma_wellness.payments
-                   set verification_status = 'rejected',
-                       admin_note = :reason
-                 where payment_id = :pid
-            ")->execute([':reason' => $reason, ':pid' => $paymentId]);
-        }
+        ")->execute([':pid' => $newPaymentId, ':bid' => $bookingId]);
     }
 
     $pdo->commit();
-    sendJson(200, ['success' => true]);
+    sendJson(200, [
+        'success'          => true,
+        'booking_id'       => $bookingId,
+        'status'           => 'payment_rejected',
+        'rejection_reason' => $reasonKey,
+        'retry_url'        => 'payment.php?id=' . $bookingId,
+        'can_reupload'     => ($reasonKey === 'insufficient_funds'),
+        'message'          => ($reasonKey === 'wrong_receipt')
+            ? 'Upload payment receipt yang bener'
+            : $finalNote,
+    ]);
 } catch (Throwable $e) {
     if ($pdo->inTransaction()) {
         $pdo->rollBack();
