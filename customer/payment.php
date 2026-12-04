@@ -9,6 +9,7 @@ if (session_status() === PHP_SESSION_NONE) {
 $bookingUrl     = 'booking-detail.php';
 $timetableUrl   = 'timetable.php';
 $transactionUrl = '../customer/profile-transaction.php?tab=pending';
+$qrImage        = '../assets/images/qris-payment.jpeg';
 $bankName       = 'BCA Sooma Wellness';
 $bankAccount    = '5105555005';
 $bankHolder     = 'RR VANESSA VIOLETA';
@@ -196,6 +197,7 @@ $statusLabels = [
     'verifying' => 'Waiting Verification',
     'expired'   => 'Payment Expired',
     'confirmed' => 'Booking Confirmed',
+    'rejected'  => 'Payment Rejected',
 ];
 
 $sessionUser = $_SESSION['user'] ?? [];
@@ -219,12 +221,11 @@ $userPackages = [];
 
 try {
     $pdo = bd_pdo();
-    if ($pdo->inTransaction()) {
-        $pdo->rollBack();
+    if ($pdo->inTransaction()) {$pdo->rollBack();
     }
     $pdo->exec('set search_path to sooma_wellness, public');
 
-    $st = $pdo->prepare("
+    $st =$pdo->prepare("
         select b.booking_id as id,
                coalesce(b.booking_code, 'BK-' || lpad(b.booking_id::text, 4, '0')) as booking_code,
                b.booking_status as status,
@@ -235,6 +236,9 @@ try {
                c.customer_id,
                c.user_id,
                p.payment_proof,
+               p.verification_status as payment_verification_status,
+               coalesce(p.rejection_reason, '') as rejection_reason,
+               coalesce(p.admin_note, '') as payment_admin_note,
                coalesce(mc.class_name, '') as class_name,
                coalesce(cs.class_type, '') as class_type,
                greatest(
@@ -339,7 +343,18 @@ try {
         }
     }
 
-    if ($booking && $booking['status'] === 'waiting_payment' && $booking['expires_at'] !== null && (int) $booking['remaining'] === 0) {
+    $isRejectedPayment = $booking && (
+        strtolower((string) ($booking['status'] ?? '')) === 'payment_rejected'
+        || strtolower((string) ($booking['payment_verification_status'] ?? '')) === 'rejected'
+    );
+
+    if (
+        $booking
+        && !$isRejectedPayment
+        && $booking['status'] === 'waiting_payment'
+        && $booking['expires_at'] !== null
+        && (int) $booking['remaining'] === 0
+    ) {
         $pdo->prepare("
             update sooma_wellness.bookings
                set booking_status = 'expired',
@@ -375,11 +390,38 @@ if (empty($_SESSION['csrf'])) {
     $_SESSION['csrf'] = bin2hex(random_bytes(32));
 }
 
+$rejectReason = strtolower(trim((string) ($booking['rejection_reason'] ?? '')));
+if ($rejectReason === '' && !empty($booking['payment_admin_note'])) {
+    $noteLower = strtolower((string) $booking['payment_admin_note']);
+    if (str_contains($noteLower, 'nota salah') || str_contains($noteLower, 'wrong_receipt')) {
+        $rejectReason = 'wrong_receipt';
+    } elseif (str_contains($noteLower, 'dana kurang') || str_contains($noteLower, 'insufficient_funds')) {
+        $rejectReason = 'insufficient_funds';
+    } elseif (str_contains($noteLower, 'jadwal bentrok') || str_contains($noteLower, 'schedule_conflict')) {
+        $rejectReason = 'schedule_conflict';
+    }
+}
+
+$isRejectedPayment = (
+    strtolower((string) ($booking['status'] ?? '')) === 'payment_rejected'
+    || strtolower((string) ($booking['payment_verification_status'] ?? '')) === 'rejected'
+);
+
+$isWrongReceiptRejected     = ($isRejectedPayment && $rejectReason === 'wrong_receipt');
+$isInsufficientFundsRejected = ($isRejectedPayment && $rejectReason === 'insufficient_funds');
+$canReuploadReceipt         = ($isWrongReceiptRejected || $isInsufficientFundsRejected);
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $wantsJson = ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') === 'fetch';
 
-    $reply = function (bool $ok, string $message, int $code = 200) use ($wantsJson, &$booking, $statusLabels, $dbId, $isPrivateQs): void {
-        $status = bd_ui_status((string) $booking['status']);
+    $reply = function (bool $ok, string $message, int $code = 200) use ($wantsJson, &$booking, $statusLabels, $dbId, $canReuploadReceipt, $isPrivateQs): void {
+        $rawSt = strtolower((string) ($booking['status'] ?? ''));
+        if ($rawSt === 'payment_rejected') {
+            $status = $canReuploadReceipt ? 'waiting' : 'rejected';
+        } else {
+            $status = bd_ui_status($rawSt);
+        }
+      
         if ($wantsJson) {
             while (ob_get_level() > 0) {
                 ob_end_clean();
@@ -406,7 +448,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($booking['status'] === 'expired' || $booking['status'] === 'cancelled') {
         $reply(false, 'This payment has expired. Please create a new booking.', 410);
     }
-    if ($booking['status'] !== 'waiting_payment') {
+    if ($isRejectedPayment && !$canReuploadReceipt) {
+        $reply(false, 'Payment was rejected and cannot be re-uploaded.', 409);
+    }
+    if ($booking['status'] !== 'waiting_payment' && !$canReuploadReceipt) {
         $reply(false, 'This booking has already been processed.', 409);
     }
 
@@ -416,7 +461,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $paymentMethod = 'dropin';
     }
 
-    if ($action === 'payment_proof' && $paymentMethod !== 'package') {
+    if ($action === 'payment_proof' && ($paymentMethod !== 'package' || $canReuploadReceipt)) {
         $f = $_FILES['receipt'] ?? null;
 
         if (!$f || ($f['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
@@ -445,6 +490,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                            payment_method = 'bank_transfer',
                            payment_proof = :proof,
                            verification_status = 'pending',
+                           rejection_reason = null,
                            uploaded_at = clock_timestamp()
                      where payment_id = :pid
                 ");
@@ -462,12 +508,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         payment_method,
                         payment_proof,
                         verification_status,
+                        rejection_reason,
                         uploaded_at
                     ) values (
                         :amount,
                         'bank_transfer',
                         :proof,
                         'pending',
+                        null,
                         clock_timestamp()
                     )
                     returning payment_id
@@ -486,7 +534,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                        payment_id = :payment_id,
                        updated_at = clock_timestamp()
                  where booking_id = :id
-                   and booking_status = 'waiting_payment'
+                   and booking_status in ('waiting_payment', 'payment_rejected')
             ");
             $st->execute([
                 ':payment_id' => $paymentId,
@@ -507,13 +555,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $reply(false, "Could not save your receipt [$step]: " . $ex->getMessage(), 500);
         }
 
-        $booking['status']        = 'waiting_verification';
-        $booking['payment_proof'] = $proofDataUri;
+        $booking['status']           = 'waiting_verification';
+        $booking['payment_proof']    = $proofDataUri;
+        $booking['rejection_reason'] = '';
+        $canReuploadReceipt          = false;
 
         $reply(true, 'Receipt uploaded. Click Finish Payment to view your transaction.');
     }
 
-    if ($action === 'confirm_package' && $paymentMethod === 'package') {
+    if ($action === 'confirm_package' && $paymentMethod === 'package' && !$isWrongReceiptRejected) {
         $requiredSessions = max(1, (int) $booking['attendee_count']);
         $postedUpId       = (int) ($_POST['user_package_id'] ?? $_POST['package_id'] ?? 0);
         $fallbackUpId     = $savedPreselectedUpId;
@@ -531,7 +581,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stLockBook->execute([':id' => $dbId]);
             $lockedBook = $stLockBook->fetch(PDO::FETCH_ASSOC);
 
-            if (!$lockedBook || $lockedBook['booking_status'] !== 'waiting_payment' || ($lockedBook['expires_at'] !== null && strtotime((string) $lockedBook['expires_at']) <= time())) {
+            $allowedBookStates = $canReuploadReceipt ? ['waiting_payment', 'payment_rejected'] : ['waiting_payment'];
+            if (
+                !$lockedBook
+                || !in_array($lockedBook['booking_status'], $allowedBookStates, true)
+                || (!$canReuploadReceipt && $lockedBook['expires_at'] !== null && strtotime((string) $lockedBook['expires_at']) <= time())
+            ) {
                 $pdo->rollBack();
                 $reply(false, 'This booking can no longer be confirmed. Please refresh the page.', 409);
             }
@@ -648,7 +703,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                    and b.booking_id          = :id
                    and c.user_id             = :user_id
                    and b.payment_type_choice = 'package'
-                   and b.booking_status      = 'waiting_payment'
+                   and b.booking_status      in ('waiting_payment', 'payment_rejected')
             ");
             $stmt->execute([
                 ':upid'    => $targetUpId,
@@ -666,6 +721,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $booking['status']          = 'confirmed';
             $booking['user_package_id'] = $targetUpId;
+            $canReuploadReceipt          = false;
             $reply(true, 'Booking confirmed using ' . $chosenPackage['name'] . '.');
         } catch (Throwable $ex) {
             if ($pdo->inTransaction()) {
@@ -679,18 +735,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $reply(false, 'Invalid request.', 400);
 }
 
-$status      = bd_ui_status((string) $booking['status']);
-$isPackage   = $booking['payment_method'] === 'package';
-$total       = (int) $booking['total_payment'];
-$bookingId   = (string) $booking['booking_code'];
-$remaining   = $status === 'waiting' ? (int) $booking['remaining'] : 0;
-$attendeeCnt = (int) $booking['attendee_count'];
-$canUpload   = $status === 'waiting';
-$receiptFile = (string) ($booking['payment_proof'] ?? '');
+$rawBookingStatus = strtolower((string) ($booking['status'] ?? ''));
+if ($rawBookingStatus === 'payment_rejected') {
+    $status = $canReuploadReceipt ? 'waiting' : 'rejected';
+} else {
+    $status = bd_ui_status($rawBookingStatus);
+}
+
+$isPackage       = ($booking['payment_method'] === 'package');
+$showPackageView = ($isPackage && !$isWrongReceiptRejected);
+$showPaymentInfo = (!$isPackage || $isInsufficientFundsRejected) && !$isWrongReceiptRejected;
+$total           = (int) $booking['total_payment'];
+$bookingId       = (string) $booking['booking_code'];
+$remaining       = $status === 'waiting' ? (int) $booking['remaining'] : 0;
+$attendeeCnt     = (int) $booking['attendee_count'];
+$canUpload       = ($status === 'waiting') || $canReuploadReceipt;
+$receiptFile     = (string) ($booking['payment_proof'] ?? '');
+
+$rejectNotice = '';
+if ($isRejectedPayment) {
+    if ($rejectReason === 'wrong_receipt') {
+        $rejectNotice = 'Upload payment receipt yang sesuai';
+    } elseif ($rejectReason === 'insufficient_funds') {
+        $rejectNotice = 'Dana kurang. Silakan transfer kekurangan dan upload payment receipt.';
+    } elseif ($rejectReason === 'schedule_conflict') {
+        $rejectNotice = 'Pembayaran ditolak karena jadwal bentrok.';
+    } else {
+        $rejectNotice = (string) ($booking['payment_admin_note'] ?: 'Pembayaran ditolak.');
+    }
+}
 
 $compatiblePayPackages = [];
 $earliestPayPackageId  = 0;
-if ($isPackage) {
+if ($showPackageView) {
     foreach ($userPackages as $up) {
         $isCompat = pay_is_package_compatible($up, (string) $booking['class_type'], (string) $booking['class_name'], $attendeeCnt);
         if (!$isCompat) {
@@ -720,7 +797,7 @@ if (!$hasValidPreselection) {
     $preselectedUpId = 0;
 }
 
-if ($receiptFile !== '') {
+if ($receiptFile !== '' && !$canReuploadReceipt) {
     $receiptLabel = str_starts_with($receiptFile, 'data:image/')
         ? 'Payment-Receipt-' . $bookingId . '.jpg'
         : basename($receiptFile);
@@ -732,7 +809,15 @@ if ($receiptFile !== '') {
 $flash = $_SESSION['pay_flash'] ?? null;
 unset($_SESSION['pay_flash']);
 
+$activeMessage = $rejectNotice !== '' ? $rejectNotice : ($flash['message'] ?? '');
+$activeMsgType = $rejectNotice !== '' ? 'error' : ($flash['type'] ?? '');
+
 $formAction = 'payment.php?id=' . $dbId . ($isPrivateQs ? '&type=private' : '');
+$backUrl    = $bookingUrl;
+$classQuery = $_SESSION['booking_draft']['class'] ?? [];
+if (!empty($classQuery) && is_array($classQuery)) {
+    $backUrl .= '?' . http_build_query($classQuery);
+}
 
 $steps = [
     ['Open Mobile Banking / ATM',     'Open your Mobile Banking app (BCA Mobile, myBCA, Mandiri, BRI, etc.) or visit the nearest ATM and select the Transfer menu'],
@@ -764,8 +849,14 @@ require __DIR__ . '/../includes/header.php';
 <main class="pay-page" id="pay-root"
     data-booking-id="<?= $dbId ?>"
     data-status="<?= e($status) ?>" data-remaining="<?= $remaining ?>"
-    data-max="<?= $maxBytes ?>" data-mode="<?= $isPackage ? 'package' : 'bank' ?>">
+    data-max="<?= $maxBytes ?>" data-mode="<?= $isPackage ? 'package' : 'bank' ?>"
+    data-reject-reason="<?= e($rejectReason) ?>" data-can-reupload="<?= $canReuploadReceipt ? '1' : '0' ?>">
 
+    <a href="<?= e($backUrl) ?>" class="pay-back">
+        <span class="pay-back__icon"><i class="ph ph-caret-left"></i></span>
+        <span>Booking Detail</span>
+    </a>
+  
     <h1 class="pay-title">Payment Gateway</h1>
 
     <div class="pay-layout">
@@ -840,29 +931,55 @@ require __DIR__ . '/../includes/header.php';
                             <i class="ph ph-check-circle"></i><span><?= $status === 'confirmed' ? 'Processed' : 'Confirm Booking' ?></span>
                         </button>
                     </form>
-                    <p class="pay-message <?= $flash ? 'is-' . e($flash['type']) : '' ?>" id="pay-message" role="status" aria-live="polite"><?= e($flash['message'] ?? '') ?></p>
+                    <p class="pay-message <?= $activeMsgType ? 'is-' . e($activeMsgType) : '' ?>" id="pay-message" role="status" aria-live="polite"><?= e($activeMessage) ?></p>
                 </div>
             <?php else: ?>
-                <div class="pay-package-box pay-bank-box">
-                    <i class="ph ph-bank"></i>
-                    <h2>Bank Transfer</h2>
-                    <p>Transfer the exact amount to the bank account below and upload your receipt.</p>
+                <?php if ($showPaymentInfo): ?>
+                  <div class="pay-package-box pay-bank-box">
+                      <i class="ph ph-bank"></i>
+                      <h2>Bank Transfer</h2>
+                      <p><?= $isInsufficientFundsRejected ? 'Transfer the remaining balance to the bank account below and upload your receipt.' : 'Transfer the exact amount to the bank account below and upload your receipt.' ?></p>
 
-                    <div class="pay-bank-card">
-                        <div class="pay-bank-card__main">
-                            <h3 class="pay-bank-card__bank"><?= e($bankName) ?></h3>
-                            <p class="pay-bank-card__label">Account Number</p>
-                            <div class="pay-bank-card__number-row">
-                                <span class="pay-bank-card__account" id="pay-bank-account" title="Click to copy"><?= e(preg_replace('/\s+/', '', $bankAccount)) ?></span>
-                                <button type="button" id="pay-copy-account" class="pay-copy-btn">
-                                    <i class="ph ph-copy"></i>
-                                    <span id="pay-copy-label">Copy</span>
-                                </button>
-                            </div>
-                        </div>
-                        <div class="pay-bank-card__foot">
-                            <span class="pay-bank-card__holder">Account Name</span>
-                            <strong><?= e($bankHolder) ?></strong>
+                      <div class="pay-bank-card">
+                          <div class="pay-bank-card__main">
+                              <h3 class="pay-bank-card__bank"><?= e($bankName) ?></h3>
+                              <p class="pay-bank-card__label">Account Number</p>
+                              <div class="pay-bank-card__number-row">
+                                  <span class="pay-bank-card__account" id="pay-bank-account" title="Click to copy"><?= e(preg_replace('/\s+/', '', $bankAccount)) ?></span>
+                                  <button type="button" id="pay-copy-account" class="pay-copy-btn">
+                                      <i class="ph ph-copy"></i>
+                                      <span id="pay-copy-label">Copy</span>
+                                  </button>
+                              </div>
+                          </div>
+                          <div class="pay-bank-card__foot">
+                              <span class="pay-bank-card__holder">Account Name</span>
+                              <strong><?= e($bankHolder) ?></strong>
+                          </div>
+                      </div>
+                  </div>
+              <?php else: ?>
+                  <p class="pay-hint"><i class="ph ph-upload-simple"></i> Upload Payment Receipt yang sesuai</p>
+              <?php endif; ?>
+
+              <form id="pay-upload-form" class="pay-upload" method="post" action="<?= e($formAction) ?>"
+                  enctype="multipart/form-data" novalidate>
+                  <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
+                  <input type="hidden" name="action" value="payment_proof">
+                  <input type="file" id="pay-receipt" name="receipt" class="pay-file"
+                      accept="image/jpeg,image/png,image/webp" <?= $canUpload ? '' : 'disabled' ?>>
+
+                  <label for="pay-receipt" id="pay-upload-btn"
+                      class="pay-upload-btn <?= $canUpload ? '' : 'is-disabled' ?>"
+                      role="button" tabindex="<?= $canUpload ? '0' : '-1' ?>" aria-disabled="<?= $canUpload ? 'false' : 'true' ?>">
+                      <i class="ph ph-upload-simple"></i><span><?= $isInsufficientFundsRejected ? 'Upload Receipt Kekurangan' : 'Upload Payment Receipt' ?></span>
+                  </label>
+
+                  <div class="pay-preview" id="pay-preview" <?= $receipt ? '' : 'hidden' ?>>
+                      <div class="pay-preview__thumb" id="pay-thumb"><i class="ph ph-file"></i></div>
+                      <div class="pay-preview__meta">
+                          <span class="pay-preview__name" id="pay-file-name"><?= e($receipt['original'] ?? '') ?></span>
+                          <span class="pay-preview__size" id="pay-file-size"><?= $receipt ? 'Submitted' : '' ?></span>
                         </div>
                     </div>
 
@@ -891,14 +1008,13 @@ require __DIR__ . '/../includes/header.php';
                         </div>
 
                         <button type="submit" class="pay-submit" id="pay-submit" hidden>
-                            <i class="ph ph-paper-plane-tilt"></i><span>Submit Receipt</span>
-                        </button>
+                      <i class="ph ph-paper-plane-tilt"></i><span>Submit Receipt</span>
+                  </button>
 
-                        <p class="pay-message <?= $flash ? 'is-' . e($flash['type']) : '' ?>" id="pay-message" role="status" aria-live="polite"><?= e($flash['message'] ?? '') ?></p>
-                    </form>
-                </div>
-            <?php endif; ?>
-        </section>
+                  <p class="pay-message <?= $activeMsgType ? 'is-' . e($activeMsgType) : '' ?>" id="pay-message" role="status" aria-live="polite"><?= e($activeMessage) ?></p>
+              </form>
+          <?php endif; ?>
+      </section>
 
         <section class="pay-right" aria-label="Payment details">
             <div class="pay-badge-row">
@@ -910,7 +1026,7 @@ require __DIR__ . '/../includes/header.php';
 
             <div class="pay-card">
                 <div class="pay-card__main">
-                    <h2 class="pay-card__bank"><?= e($isPackage ? 'Package Plan' : $bankName) ?></h2>
+                    <h2 class="pay-card__bank"><?= e($showPackageView ? 'Package Plan' : ($showPaymentInfo ? $bankName : 'Payment Receipt')) ?></h2>
                     <p class="pay-card__label">Total Payment</p>
                     <p class="pay-card__amount"><em>Rp</em><?= number_format($total, 0, '.', ',') ?></p>
                 </div>
@@ -923,7 +1039,7 @@ require __DIR__ . '/../includes/header.php';
             <div class="pay-countdown">
                 <span class="pay-countdown__label">Payment Countdown</span>
                 <span class="pay-countdown__time" id="pay-countdown" aria-live="off">
-                    <?php if (in_array($status, ['verifying', 'confirmed'], true)): ?>--:--<?php elseif ($status === 'expired'): ?>00:00<?php else: ?><?= sprintf('%02d:%02d', intdiv($remaining, 60), $remaining % 60) ?><?php endif; ?>
+                    <?php if (in_array($status, ['verifying', 'confirmed', 'rejected'], true)): ?>--:--<?php elseif ($status === 'expired'): ?>00:00<?php else: ?><?= sprintf('%02d:%02d', intdiv($remaining, 60), $remaining % 60) ?><?php endif; ?>
                 </span>
             </div>
 
@@ -940,7 +1056,7 @@ require __DIR__ . '/../includes/header.php';
         </section>
     </div>
 
-    <?php if (!$isPackage): ?>
+    <?php if ($showPaymentInfo): ?>
         <section class="pay-steps" aria-labelledby="pay-steps-title">
             <h2 id="pay-steps-title" class="pay-steps__title">Payment Procedures</h2>
             <ol class="pay-steps__list">

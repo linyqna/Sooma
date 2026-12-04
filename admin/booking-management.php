@@ -279,15 +279,25 @@ $bookingsList = (array) $dashboardData['bookings'];
             </figure>
 
             <div class="receipt-feedback" id="receiptFeedback">
-                <label for="rejectionReason" class="receipt-feedback__label">
-                    Admin Note / Rejection Reason <span class="receipt-feedback__hint">(Required if rejected)</span>
+                <label for="rejectionCategory" class="receipt-feedback__label">
+                    Rejection Category <span class="receipt-feedback__hint">(Required if rejected)</span>
+                </label>
+                <select id="rejectionCategory" name="rejection_category" class="receipt-feedback__input">
+                    <option value="">-- Select Rejection Reason --</option>
+                    <option value="wrong_receipt">Nota Salah</option>
+                    <option value="insufficient_funds">Dana Kurang</option>
+                    <option value="schedule_conflict">Jadwal Bentrok</option>
+                </select>
+
+                <label for="rejectionReason" class="receipt-feedback__label" style="margin-top: 10px;">
+                    Admin Note / Rejection Reason <span class="receipt-feedback__hint">(Optional detail)</span>
                 </label>
                 <textarea
                     id="rejectionReason"
                     class="receipt-feedback__input"
                     rows="3"
                     placeholder="e.g., Nominal transfer tidak sesuai, bukti buram, atau salah rekening tujuan..."></textarea>
-                <p class="receipt-feedback__error" id="rejectionError" hidden>Please provide a reason before rejecting this payment.</p>
+                <p class="receipt-feedback__error" id="rejectionError" hidden>Please select a rejection category before rejecting this payment.</p>
             </div>
         </div>
 
