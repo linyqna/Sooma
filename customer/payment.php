@@ -221,11 +221,12 @@ $userPackages = [];
 
 try {
     $pdo = bd_pdo();
-    if ($pdo->inTransaction()) {$pdo->rollBack();
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
     }
     $pdo->exec('set search_path to sooma_wellness, public');
 
-    $st =$pdo->prepare("
+    $st = $pdo->prepare("
         select b.booking_id as id,
                coalesce(b.booking_code, 'BK-' || lpad(b.booking_id::text, 4, '0')) as booking_code,
                b.booking_status as status,
@@ -421,7 +422,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             $status = bd_ui_status($rawSt);
         }
-      
+
         if ($wantsJson) {
             while (ob_get_level() > 0) {
                 ob_end_clean();
@@ -856,7 +857,7 @@ require __DIR__ . '/../includes/header.php';
         <span class="pay-back__icon"><i class="ph ph-caret-left"></i></span>
         <span>Booking Detail</span>
     </a>
-  
+
     <h1 class="pay-title">Payment Gateway</h1>
 
     <div class="pay-layout">
@@ -935,86 +936,65 @@ require __DIR__ . '/../includes/header.php';
                 </div>
             <?php else: ?>
                 <?php if ($showPaymentInfo): ?>
-                  <div class="pay-package-box pay-bank-box">
-                      <i class="ph ph-bank"></i>
-                      <h2>Bank Transfer</h2>
-                      <p><?= $isInsufficientFundsRejected ? 'Transfer the remaining balance to the bank account below and upload your receipt.' : 'Transfer the exact amount to the bank account below and upload your receipt.' ?></p>
+                    <div class="pay-package-box pay-bank-box">
+                        <i class="ph ph-bank"></i>
+                        <h2>Bank Transfer</h2>
+                        <p><?= $isInsufficientFundsRejected ? 'Transfer the remaining balance to the bank account below and upload your receipt.' : 'Transfer the exact amount to the bank account below and upload your receipt.' ?></p>
 
-                      <div class="pay-bank-card">
-                          <div class="pay-bank-card__main">
-                              <h3 class="pay-bank-card__bank"><?= e($bankName) ?></h3>
-                              <p class="pay-bank-card__label">Account Number</p>
-                              <div class="pay-bank-card__number-row">
-                                  <span class="pay-bank-card__account" id="pay-bank-account" title="Click to copy"><?= e(preg_replace('/\s+/', '', $bankAccount)) ?></span>
-                                  <button type="button" id="pay-copy-account" class="pay-copy-btn">
-                                      <i class="ph ph-copy"></i>
-                                      <span id="pay-copy-label">Copy</span>
-                                  </button>
-                              </div>
-                          </div>
-                          <div class="pay-bank-card__foot">
-                              <span class="pay-bank-card__holder">Account Name</span>
-                              <strong><?= e($bankHolder) ?></strong>
-                          </div>
-                      </div>
-                  </div>
-              <?php else: ?>
-                  <p class="pay-hint"><i class="ph ph-upload-simple"></i> Upload Payment Receipt yang sesuai</p>
-              <?php endif; ?>
-
-              <form id="pay-upload-form" class="pay-upload" method="post" action="<?= e($formAction) ?>"
-                  enctype="multipart/form-data" novalidate>
-                  <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
-                  <input type="hidden" name="action" value="payment_proof">
-                  <input type="file" id="pay-receipt" name="receipt" class="pay-file"
-                      accept="image/jpeg,image/png,image/webp" <?= $canUpload ? '' : 'disabled' ?>>
-
-                  <label for="pay-receipt" id="pay-upload-btn"
-                      class="pay-upload-btn <?= $canUpload ? '' : 'is-disabled' ?>"
-                      role="button" tabindex="<?= $canUpload ? '0' : '-1' ?>" aria-disabled="<?= $canUpload ? 'false' : 'true' ?>">
-                      <i class="ph ph-upload-simple"></i><span><?= $isInsufficientFundsRejected ? 'Upload Receipt Kekurangan' : 'Upload Payment Receipt' ?></span>
-                  </label>
-
-                  <div class="pay-preview" id="pay-preview" <?= $receipt ? '' : 'hidden' ?>>
-                      <div class="pay-preview__thumb" id="pay-thumb"><i class="ph ph-file"></i></div>
-                      <div class="pay-preview__meta">
-                          <span class="pay-preview__name" id="pay-file-name"><?= e($receipt['original'] ?? '') ?></span>
-                          <span class="pay-preview__size" id="pay-file-size"><?= $receipt ? 'Submitted' : '' ?></span>
+                        <div class="pay-bank-card">
+                            <div class="pay-bank-card__main">
+                                <h3 class="pay-bank-card__bank"><?= e($bankName) ?></h3>
+                                <p class="pay-bank-card__label">Account Number</p>
+                                <div class="pay-bank-card__number-row">
+                                    <span class="pay-bank-card__account" id="pay-bank-account" title="Click to copy"><?= e(preg_replace('/\s+/', '', $bankAccount)) ?></span>
+                                    <button type="button" id="pay-copy-account" class="pay-copy-btn">
+                                        <i class="ph ph-copy"></i>
+                                        <span id="pay-copy-label">Copy</span>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="pay-bank-card__foot">
+                                <span class="pay-bank-card__holder">Account Name</span>
+                                <strong><?= e($bankHolder) ?></strong>
+                            </div>
                         </div>
                     </div>
+                <?php else: ?>
+                    <p class="pay-hint"><i class="ph ph-upload-simple"></i> Upload Payment Receipt yang sesuai</p>
+                <?php endif; ?>
 
-                    <form id="pay-upload-form" class="pay-upload pay-bank-upload" method="post" action="<?= e($formAction) ?>"
-                        enctype="multipart/form-data" novalidate>
-                        <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
-                        <input type="hidden" name="action" value="payment_proof">
-                        <input type="file" id="pay-receipt" name="receipt" class="pay-file"
-                            accept="image/jpeg,image/png,image/webp" <?= $canUpload ? '' : 'disabled' ?>>
+                <form id="pay-upload-form" class="pay-upload pay-bank-upload" method="post" action="<?= e($formAction) ?>"
+                    enctype="multipart/form-data" novalidate>
+                    <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
+                    <input type="hidden" name="action" value="payment_proof">
+                    <input type="file" id="pay-receipt" name="receipt" class="pay-file"
+                        accept="image/jpeg,image/png,image/webp" <?= $canUpload ? '' : 'disabled' ?>>
 
-                        <label for="pay-receipt" id="pay-upload-btn"
-                            class="pay-upload-btn <?= $canUpload ? '' : 'is-disabled' ?>"
-                            role="button" tabindex="<?= $canUpload ? '0' : '-1' ?>" aria-disabled="<?= $canUpload ? 'false' : 'true' ?>">
-                            <i class="ph ph-upload-simple"></i><span>Upload Payment Receipt</span>
-                        </label>
+                    <label for="pay-receipt" id="pay-upload-btn"
+                        class="pay-upload-btn <?= $canUpload ? '' : 'is-disabled' ?>"
+                        role="button" tabindex="<?= $canUpload ? '0' : '-1' ?>" aria-disabled="<?= $canUpload ? 'false' : 'true' ?>">
+                        <i class="ph ph-upload-simple"></i><span><?= $isInsufficientFundsRejected ? 'Upload Receipt Kekurangan' : 'Upload Payment Receipt' ?></span>
+                    </label>
 
-                        <div class="pay-preview" id="pay-preview" <?= $receipt ? '' : 'hidden' ?>>
-                            <div class="pay-preview__thumb" id="pay-thumb"><i class="ph ph-file"></i></div>
-                            <div class="pay-preview__meta">
-                                <span class="pay-preview__name" id="pay-file-name"><?= e($receipt['original'] ?? '') ?></span>
-                                <span class="pay-preview__size" id="pay-file-size"><?= $receipt ? 'Submitted' : '' ?></span>
-                            </div>
-                            <button type="button" class="pay-preview__remove" id="pay-remove" aria-label="Remove file" <?= $receipt ? 'hidden' : '' ?>>
-                                <i class="ph ph-x"></i>
-                            </button>
+                    <div class="pay-preview" id="pay-preview" <?= $receipt ? '' : 'hidden' ?>>
+                        <div class="pay-preview__thumb" id="pay-thumb"><i class="ph ph-file"></i></div>
+                        <div class="pay-preview__meta">
+                            <span class="pay-preview__name" id="pay-file-name"><?= e($receipt['original'] ?? '') ?></span>
+                            <span class="pay-preview__size" id="pay-file-size"><?= $receipt ? 'Submitted' : '' ?></span>
                         </div>
+                        <button type="button" class="pay-preview__remove" id="pay-remove" aria-label="Remove file" <?= $receipt ? 'hidden' : '' ?>>
+                            <i class="ph ph-x"></i>
+                        </button>
+                    </div>
 
-                        <button type="submit" class="pay-submit" id="pay-submit" hidden>
-                      <i class="ph ph-paper-plane-tilt"></i><span>Submit Receipt</span>
-                  </button>
+                    <button type="submit" class="pay-submit" id="pay-submit" hidden>
+                        <i class="ph ph-paper-plane-tilt"></i><span>Submit Receipt</span>
+                    </button>
 
-                  <p class="pay-message <?= $activeMsgType ? 'is-' . e($activeMsgType) : '' ?>" id="pay-message" role="status" aria-live="polite"><?= e($activeMessage) ?></p>
-              </form>
-          <?php endif; ?>
-      </section>
+                    <p class="pay-message <?= $activeMsgType ? 'is-' . e($activeMsgType) : '' ?>" id="pay-message" role="status" aria-live="polite"><?= e($activeMessage) ?></p>
+                </form>
+            <?php endif; ?>
+        </section>
 
         <section class="pay-right" aria-label="Payment details">
             <div class="pay-badge-row">

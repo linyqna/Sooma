@@ -288,7 +288,6 @@ foreach ($pkgStmt->fetchAll(PDO::FETCH_ASSOC) as $pr) {
         'is_private'        => false,
     ];
 }
-}
 
 $tabs = [
     'unpaid'  => 'Unpaid',

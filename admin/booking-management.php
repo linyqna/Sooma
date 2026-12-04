@@ -56,9 +56,9 @@ function book_render_class_type(array $b): string
             return '<span class="class-type-text" title="Private class (Accepted)">Private</span>';
         }
         return '<span class="class-type-text class-type-text--pending" title="Private class (Waiting for approval)">'
-             . '<span>Private</span>'
-             . '<i class="ph-bold ph-clock-countdown class-type-text__icon" aria-hidden="true"></i>'
-             . '</span>';
+            . '<span>Private</span>'
+            . '<i class="ph-bold ph-clock-countdown class-type-text__icon" aria-hidden="true"></i>'
+            . '</span>';
     }
     return book_e(ucfirst(strtolower($rawType)));
 }
@@ -99,9 +99,9 @@ $bookingsList = (array) $dashboardData['bookings'];
 <link rel="stylesheet" href="./assets/css/booking-management.css">
 
 <main class="dashboard-page"
-      data-fetch-endpoint="./api/dashboard-data.php"
-      data-verify-endpoint="./api/verif-payment.php"
-      data-delete-endpoint="./api/delete-booking.php">
+    data-fetch-endpoint="./api/dashboard-data.php"
+    data-verify-endpoint="./api/verif-payment.php"
+    data-delete-endpoint="./api/delete-booking.php">
 
     <header class="page-header">
         <h1 class="dashboard-title">Booking Management</h1>
@@ -201,9 +201,9 @@ $bookingsList = (array) $dashboardData['bookings'];
                             <td><?= book_e($b['medical']) ?></td>
                             <td>
                                 <button type="button"
-                                        class="status-badge status-badge--<?= book_e($statusKey) ?> js-open-receipt"
-                                        data-id="<?= book_e($b['id']) ?>"
-                                        aria-haspopup="dialog">
+                                    class="status-badge status-badge--<?= book_e($statusKey) ?> js-open-receipt"
+                                    data-id="<?= book_e($b['id']) ?>"
+                                    aria-haspopup="dialog">
                                     <?= book_e($statusLabel) ?>
                                 </button>
                             </td>
@@ -283,10 +283,10 @@ $bookingsList = (array) $dashboardData['bookings'];
                     Rejection Category <span class="receipt-feedback__hint">(Required if rejected)</span>
                 </label>
                 <select id="rejectionCategory" name="rejection_category" class="receipt-feedback__input">
-                    <option value="">-- Select Rejection Reason --</option>
-                    <option value="wrong_receipt">Nota Salah</option>
-                    <option value="insufficient_funds">Dana Kurang</option>
-                    <option value="schedule_conflict">Jadwal Bentrok</option>
+                    <option value="">-- Select Rejection Category --</option>
+                    <option value="wrong_receipt">Invalid / Wrong Receipt</option>
+                    <option value="insufficient_funds">Insufficient Amount</option>
+                    <option value="schedule_conflict">Schedule Conflict</option>
                 </select>
 
                 <label for="rejectionReason" class="receipt-feedback__label" style="margin-top: 10px;">

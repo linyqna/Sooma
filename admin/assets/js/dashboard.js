@@ -48,11 +48,24 @@
 
     function isPrivateAccepted(b) {
         if (!b) return false;
+        var idStr = String(b.id || '');
+        var isPrivateReq = Boolean(b.is_private_request) || idStr.indexOf('req-') === 0;
         var reqStatus = String(b.private_status || b.booking_status || b.request_status || b.approval_status || '').trim().toLowerCase();
-        if (reqStatus === 'accepted' || reqStatus === 'approved' || reqStatus === 'confirmed' || reqStatus === 'completed') {
+
+        if (
+            reqStatus === 'accepted' ||
+            reqStatus === 'approved' ||
+            reqStatus === 'confirmed' ||
+            reqStatus === 'completed' ||
+            reqStatus === 'waiting_payment' ||
+            reqStatus === 'waiting_verification'
+        ) {
             return true;
         }
         if (b.is_accepted || b.private_accepted) {
+            return true;
+        }
+        if (!isPrivateReq && idStr !== '') {
             return true;
         }
         return String(b.status || '').trim().toLowerCase() === 'confirmed';
@@ -587,6 +600,7 @@
     var receiptImg = $('receiptImage');
     var receiptEmpty = $('receiptEmpty');
     var receiptNote = $('receiptNote');
+    var categoryInput = $('rejectionCategory');
     var reasonInput = $('rejectionReason');
     var reasonError = $('rejectionError');
     var btnReject = $('btnReject');
@@ -644,16 +658,22 @@
             );
         }
 
+        if (categoryInput) {
+            categoryInput.value = item.rejection_reason || '';
+            categoryInput.classList.remove('is-invalid');
+        }
+
         if (reasonInput) {
             reasonInput.value = item.admin_note || item.rejection_reason || '';
             reasonInput.classList.remove('is-invalid');
             reasonInput.placeholder = isPrivateReq
-                ? 'e.g., Jadwal bentrok, coach tidak tersedia, atau catatan persetujuan...'
-                : 'e.g., Nominal transfer tidak sesuai, bukti buram, atau salah rekening tujuan...';
+                ? 'e.g., Schedule conflict, coach unavailable, or approval notes...'
+                : 'e.g., Transfer amount does not match, blurry receipt, or wrong destination account...';
         }
         if (reasonError) reasonError.hidden = true;
 
         if (status === 'confirmed' || status === 'rejected') {
+            if (categoryInput) categoryInput.disabled = true;
             if (reasonInput) reasonInput.disabled = true;
             if (btnReject) btnReject.hidden = true;
             if (btnApprove) btnApprove.hidden = true;
@@ -664,6 +684,7 @@
                 ? 'This payment has already been confirmed.'
                 : (isPrivateReq ? 'This private request has been rejected.' : 'This payment has been rejected.');
         } else if (status === 'check' || (isPrivateReq && status === 'pending')) {
+            if (categoryInput) categoryInput.disabled = false;
             if (reasonInput) reasonInput.disabled = false;
             if (btnCloseReceipt) btnCloseReceipt.hidden = true;
 
@@ -686,6 +707,7 @@
                 ? 'Accept this request so the customer can proceed with payment.'
                 : '';
         } else {
+            if (categoryInput) categoryInput.disabled = true;
             if (reasonInput) reasonInput.disabled = true;
             if (btnCloseReceipt) btnCloseReceipt.hidden = true;
 
@@ -743,6 +765,7 @@
             var note = reasonInput ? reasonInput.value.trim() : '';
             var wasPrivateReq = isPrivateRequestItem(bookings[id]);
 
+            if (categoryInput) categoryInput.classList.remove('is-invalid');
             if (reasonInput) reasonInput.classList.remove('is-invalid');
             if (reasonError) reasonError.hidden = true;
 
@@ -783,18 +806,23 @@
         btnReject.addEventListener('click', function () {
             if (!activeId || btnReject.disabled) return;
             var id = activeId;
+            var category = categoryInput ? categoryInput.value.trim() : '';
             var reason = reasonInput ? reasonInput.value.trim() : '';
             var wasPrivateReq = isPrivateRequestItem(bookings[id]);
 
-            if (!reason) {
-                if (reasonInput) {
-                    reasonInput.classList.add('is-invalid');
-                    reasonInput.focus();
+            if (!category) {
+                if (categoryInput) {
+                    categoryInput.classList.add('is-invalid');
+                    categoryInput.focus();
                 }
-                if (reasonError) reasonError.hidden = false;
+                if (reasonError) {
+                    reasonError.textContent = 'Please select a rejection category before rejecting.';
+                    reasonError.hidden = false;
+                }
                 return;
             }
 
+            if (categoryInput) categoryInput.classList.remove('is-invalid');
             if (reasonInput) reasonInput.classList.remove('is-invalid');
             if (reasonError) reasonError.hidden = true;
 
@@ -803,7 +831,12 @@
             btnReject.textContent = 'Rejecting…';
             if (btnApprove) btnApprove.disabled = true;
 
-            postToEndpoint(verifyUrl, { booking_id: id, status: 'rejected', reason: reason }).then(function (res) {
+            postToEndpoint(verifyUrl, {
+                booking_id: id,
+                status: 'rejected',
+                rejection_category: category,
+                note: reason
+            }).then(function (res) {
                 btnReject.classList.remove('is-loading');
                 btnReject.textContent = 'Reject';
 
@@ -812,6 +845,10 @@
                     if (btnApprove) btnApprove.disabled = false;
                     toast((res && res.message) || 'Failed to reject. Please try again.', true);
                     return;
+                }
+
+                if (bookings[id]) {
+                    bookings[id].rejection_reason = category;
                 }
                 setBookingStatus(id, 'rejected', reason);
                 render();

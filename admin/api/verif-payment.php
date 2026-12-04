@@ -41,9 +41,9 @@ $note      = trim((string) ($_POST['note'] ?? ''));
 $rawReason = strtolower(trim((string) ($_POST['rejection_category'] ?? $_POST['reject_category'] ?? $_POST['reason'] ?? '')));
 
 $allowedReasons = [
-    'wrong_receipt'      => 'Nota Salah',
-    'insufficient_funds' => 'Dana Kurang',
-    'schedule_conflict'  => 'Jadwal Bentrok',
+    'wrong_receipt'      => 'Invalid / Wrong Receipt',
+    'insufficient_funds' => 'Insufficient Amount',
+    'schedule_conflict'  => 'Schedule Conflict',
 ];
 
 $reasonKey = '';
