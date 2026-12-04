@@ -120,8 +120,8 @@ function pay_normalize_category(string $raw): string
 function pay_normalize_session_scope(string $raw): string
 {
     $v = strtolower(trim($raw));
-    if ($v === '' || str_contains($v, 'all')) {
-        return 'all';
+    if ($v === '') {
+        return '';
     }
     if (str_contains($v, 'private group') || str_contains($v, 'private_group') || str_contains($v, 'private-group') || str_contains($v, 'semi private') || str_contains($v, 'semi-private')) {
         return 'private_group';
@@ -132,10 +132,53 @@ function pay_normalize_session_scope(string $raw): string
     if (str_contains($v, 'group')) {
         return 'group';
     }
-    return 'all';
+    if ($v === 'all' || $v === 'all types' || str_contains($v, 'all type')) {
+        return 'all';
+    }
+    return '';
 }
 
-function pay_is_package_compatible(array $pkg, string $targetCategory, string $targetClassName = '', int $attendeeCount = 1): bool
+function pay_package_scope_key(array $pkg): string
+{
+    $nameCombined = trim(implode(' ', array_filter([
+        (string) ($pkg['name'] ?? ''),
+        (string) ($pkg['package_name'] ?? ''),
+        (string) ($pkg['type'] ?? ''),
+    ])));
+
+    $normName = pay_normalize_session_scope($nameCombined);
+    if (in_array($normName, ['private_group', 'private', 'group'], true)) {
+        return $normName;
+    }
+
+    foreach (['pkg_class_type', 'class_type', 'package_type'] as $field) {
+        if (!empty($pkg[$field])) {
+            $norm = pay_normalize_session_scope((string) $pkg[$field]);
+            if ($norm !== '') {
+                return $norm;
+            }
+        }
+    }
+
+    return $normName !== '' ? $normName : 'group';
+}
+
+function pay_resolve_target_scope(string $targetType, string $targetClassName = '', int $attendeeCount = 1): string
+{
+    $base = pay_normalize_session_scope($targetType);
+    if ($base === '') {
+        $base = pay_normalize_session_scope($targetClassName);
+    }
+    if ($base === 'private') {
+        return $attendeeCount > 1 ? 'private_group' : 'private';
+    }
+    if ($base === 'private_group') {
+        return 'private_group';
+    }
+    return 'group';
+}
+
+function pay_is_package_compatible(array $pkg, string $targetType, string $targetClassName = '', int $attendeeCount = 1): bool
 {
     $pkgCat = 'all';
     foreach (['category', 'class_category', 'class_name', 'name'] as $field) {
@@ -148,36 +191,19 @@ function pay_is_package_compatible(array $pkg, string $targetCategory, string $t
         }
     }
 
-    $targetCat = pay_normalize_category($targetCategory);
+    $targetCat = pay_normalize_category($targetClassName);
     if (!in_array($targetCat, ['pilates', 'yoga'], true)) {
-        $targetCat = pay_normalize_category($targetClassName);
+        $targetCat = pay_normalize_category($targetType);
     }
 
     if ($pkgCat !== 'all' && in_array($targetCat, ['pilates', 'yoga'], true) && $pkgCat !== $targetCat) {
         return false;
     }
 
-    $pkgScope = 'all';
-    foreach (['pkg_class_type', 'name', 'category', 'type'] as $field) {
-        if (!empty($pkg[$field])) {
-            $scope = pay_normalize_session_scope((string) $pkg[$field]);
-            if ($scope !== 'all') {
-                $pkgScope = $scope;
-                break;
-            }
-        }
-    }
+    $pkgScope    = pay_package_scope_key($pkg);
+    $targetScope = pay_resolve_target_scope($targetType, $targetClassName, $attendeeCount);
 
-    $targetScope = pay_normalize_session_scope($targetCategory . ' ' . $targetClassName);
-    if ($targetScope === 'private' && $attendeeCount > 1) {
-        $targetScope = 'private_group';
-    }
-
-    if ($pkgScope !== 'all' && $targetScope !== 'all' && $pkgScope !== $targetScope) {
-        return false;
-    }
-
-    return true;
+    return $pkgScope === 'all' || $pkgScope === $targetScope;
 }
 
 function pay_format_short_date(?string $raw): string
@@ -378,6 +404,11 @@ if (!$booking) {
     exit;
 }
 
+$effectiveClassType = trim((string) ($booking['class_type'] ?? ''));
+if ($effectiveClassType === '' && $isPrivateQs) {
+    $effectiveClassType = 'Private';
+}
+
 $savedPreselectedUpId = (int) (
     !empty($booking['user_package_id']) ? $booking['user_package_id'] : (
         !empty($_SESSION['booking_selected_package'][$dbId]) ? $_SESSION['booking_selected_package'][$dbId] : (
@@ -408,9 +439,9 @@ $isRejectedPayment = (
     || strtolower((string) ($booking['payment_verification_status'] ?? '')) === 'rejected'
 );
 
-$isWrongReceiptRejected     = ($isRejectedPayment && $rejectReason === 'wrong_receipt');
+$isWrongReceiptRejected      = ($isRejectedPayment && $rejectReason === 'wrong_receipt');
 $isInsufficientFundsRejected = ($isRejectedPayment && $rejectReason === 'insufficient_funds');
-$canReuploadReceipt         = ($isWrongReceiptRejected || $isInsufficientFundsRejected);
+$canReuploadReceipt          = ($isWrongReceiptRejected || $isInsufficientFundsRejected);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $wantsJson = ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') === 'fetch';
@@ -628,7 +659,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($requestedUpId > 0) {
                 foreach ($lockedPackages as $lp) {
                     if ((int) $lp['user_package_id'] === $requestedUpId) {
-                        if (!pay_is_package_compatible($lp, (string) $booking['class_type'], (string) $booking['class_name'], $requiredSessions)) {
+                        if (!pay_is_package_compatible($lp, $effectiveClassType, (string) $booking['class_name'], $requiredSessions)) {
                             $pdo->rollBack();
                             $reply(false, 'Selected package is not applicable for this class.', 422);
                         }
@@ -650,7 +681,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $lpId = (int) $lp['user_package_id'];
                     $effectiveRem = (int) $lp['remaining_sessions'] + ($lpId === $alreadyDeductedUpId ? $requiredSessions : 0);
                     if (
-                        pay_is_package_compatible($lp, (string) $booking['class_type'], (string) $booking['class_name'], $requiredSessions)
+                        pay_is_package_compatible($lp, $effectiveClassType, (string) $booking['class_name'], $requiredSessions)
                         && $effectiveRem >= $requiredSessions
                     ) {
                         $chosenPackage = $lp;
@@ -770,7 +801,7 @@ $compatiblePayPackages = [];
 $earliestPayPackageId  = 0;
 if ($showPackageView) {
     foreach ($userPackages as $up) {
-        $isCompat = pay_is_package_compatible($up, (string) $booking['class_type'], (string) $booking['class_name'], $attendeeCnt);
+        $isCompat = pay_is_package_compatible($up, $effectiveClassType, (string) $booking['class_name'], $attendeeCnt);
         if (!$isCompat) {
             continue;
         }
@@ -928,7 +959,7 @@ require __DIR__ . '/../includes/header.php';
                             </div>
                         <?php endif; ?>
 
-                        <button type="submit" class="pay-upload-btn" <?= $canUpload ? '' : 'disabled' ?>>
+                        <button type="submit" class="pay-upload-btn" <?= ($canUpload && !empty($compatiblePayPackages)) ? '' : 'disabled' ?>>
                             <i class="ph ph-check-circle"></i><span><?= $status === 'confirmed' ? 'Processed' : 'Confirm Booking' ?></span>
                         </button>
                     </form>
