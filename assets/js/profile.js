@@ -36,13 +36,13 @@
         });
     }
 
-    var avatarBtn   = document.getElementById('btnEditAvatar');
+    var avatarBtn = document.getElementById('btnEditAvatar');
     var avatarInput = document.getElementById('avatarInput');
-    var avatarForm  = document.getElementById('avatarUploadForm');
-    var avatarWrap  = document.querySelector('.profile-card__avatar-wrap');
+    var avatarForm = document.getElementById('avatarUploadForm');
+    var avatarWrap = document.querySelector('.profile-card__avatar-wrap');
 
-    var ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp'];   
-    var MAX_BYTES     = 2 * 1024 * 1024;                             
+    var ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+    var MAX_BYTES = 5 * 1024 * 1024;
     function previewAvatar(file) {
         var holder = document.querySelector('.profile-card__avatar');
         if (!holder) return;
@@ -74,7 +74,7 @@
             }
             if (file.size > MAX_BYTES) {
                 avatarInput.value = '';
-                showAlert('error', 'Image size must be less than 2MB.');
+                showAlert('error', 'Image size must be less than 5MB.');
                 return;
             }
 
@@ -100,86 +100,75 @@
     var accountEditors = [];
 
     document.querySelectorAll('.account-item').forEach(function (item) {
-        var view      = item.querySelector('.account-view');
-        var wrap      = item.querySelector('.account-form-wrap');
-        var editBtn   = item.querySelector('.js-edit-account');
+        var view = item.querySelector('.account-view');
+        var wrap = item.querySelector('.account-form-wrap');
+        var editBtn = item.querySelector('.js-edit-account');
         var cancelBtn = item.querySelector('.js-cancel-account');
-        var form      = wrap ? wrap.querySelector('form') : null;
-        var input     = wrap ? wrap.querySelector('input.inline-input') : null;
+        var form = wrap ? wrap.querySelector('form') : null;
+        var inputs = wrap ? wrap.querySelectorAll('input.inline-input') : [];
+        var input = inputs[0] || null;
         if (!view || !wrap || !editBtn || !cancelBtn || !form || !input) return;
 
-        var key      = item.getAttribute('data-account-field');
-        var original = input.value;
-        var peekText     = item.querySelector('[data-password-view]');
-        var peekViewBtn  = item.querySelector('.js-peek-view');
-        var peekInputBtn = wrap.querySelector('.js-peek-input');
-        var PEEK_MASK    = '\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022';
-        var viewShown    = false;
+        var key = item.getAttribute('data-account-field');
+        var originals = Array.prototype.map.call(inputs, function (inp) { return inp.value; });
+        var peekInputBtns = wrap.querySelectorAll('.js-peek-input');
+        var passErrorEl = wrap.querySelector('.js-password-error');
 
-        var renderViewPeek = function () {
-            if (!peekText) return;
-            var secret = peekText.getAttribute('data-secret') || '';
-
-            if (!viewShown) {
-                peekText.textContent = peekText.getAttribute('data-mask') || PEEK_MASK;
-                peekText.classList.remove('is-fallback');
-            } else if (secret !== '') {
-                peekText.textContent = secret;
-                peekText.classList.remove('is-fallback');
+        function setPasswordError(msg) {
+            if (!passErrorEl) return;
+            if (msg) {
+                passErrorEl.textContent = msg;
+                passErrorEl.hidden = false;
             } else {
-                peekText.textContent = peekText.getAttribute('data-fallback') || '';
-                peekText.classList.add('is-fallback');
+                passErrorEl.textContent = '';
+                passErrorEl.hidden = true;
             }
-
-            if (peekViewBtn) setPeekButton(peekViewBtn, viewShown);
-        };
-
-        var hideViewSecret = function () {
-            viewShown = false;
-            renderViewPeek();
-        };
+        }
 
         var resetInputPeek = function () {
-            if (peekInputBtn) {
-                input.type = 'password';
-                setPeekButton(peekInputBtn, false);
-            }
+            peekInputBtns.forEach(function (btn) {
+                var fieldWrap = btn.closest('.password-field');
+                var fieldInput = fieldWrap ? fieldWrap.querySelector('input.inline-input') : null;
+                if (fieldInput) fieldInput.type = 'password';
+                setPeekButton(btn, false);
+            });
         };
 
-        if (peekText && peekViewBtn) {
-            peekViewBtn.addEventListener('click', function () {
-                viewShown = !viewShown;
-                renderViewPeek();
-            });
-        }
+        peekInputBtns.forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                var fieldWrap = btn.closest('.password-field');
+                var fieldInput = fieldWrap ? fieldWrap.querySelector('input.inline-input') : null;
+                if (!fieldInput) return;
 
-        if (peekInputBtn) {
-            peekInputBtn.addEventListener('click', function () {
-                var show = input.type === 'password';
-                input.type = show ? 'text' : 'password';
-                setPeekButton(peekInputBtn, show);
-                input.focus();
+                var show = fieldInput.type === 'password';
+                fieldInput.type = show ? 'text' : 'password';
+                setPeekButton(btn, show);
+                fieldInput.focus();
             });
-        }
+        });
 
-        if (key === 'email') {
-            input.setAttribute('autocomplete', 'email');
-        } else if (key === 'phone_number') {
+        if (key === 'phone_number') {
             input.setAttribute('autocomplete', 'tel');
             input.setAttribute('inputmode', 'tel');
             input.setAttribute('pattern', '\\+?[0-9 \\-]{8,20}');
             input.setAttribute('title', '8–20 digits. May start with + and contain spaces or dashes.');
         } else if (key === 'password') {
-            input.setAttribute('autocomplete', 'new-password');
-            input.setAttribute('minlength', '6');
-            input.setAttribute('title', 'At least 6 characters.');
+            var currentInput = wrap.querySelector('input[name="current_password"]');
+            var newInput = wrap.querySelector('input[name="password"]');
+            if (currentInput) {
+                currentInput.setAttribute('autocomplete', 'current-password');
+            }
+            if (newInput) {
+                newInput.setAttribute('autocomplete', 'new-password');
+                newInput.setAttribute('minlength', '8');
+                newInput.setAttribute('title', 'At least 8 characters.');
+            }
         }
 
         function open() {
             accountEditors.forEach(function (ed) {
-                if (ed.item !== item) ed.close(true, true);  
+                if (ed.item !== item) ed.close(true, true);
             });
-            hideViewSecret();
             view.hidden = true;
             wrap.hidden = false;
             input.focus();
@@ -191,27 +180,66 @@
             wrap.hidden = true;
             view.hidden = false;
             resetInputPeek();
-            if (restore) input.value = original;
+            setPasswordError('');
+            if (restore) {
+                inputs.forEach(function (inp, idx) {
+                    inp.value = originals[idx] || '';
+                });
+            }
             if (!silent) editBtn.focus();
         }
 
         editBtn.addEventListener('click', open);
         cancelBtn.addEventListener('click', function () { close(true); });
-        input.addEventListener('keydown', function (e) {
-            if (e.key === 'Escape') {
-                e.preventDefault();
-                close(true);
-            }
+        inputs.forEach(function (inp) {
+            inp.addEventListener('keydown', function (e) {
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    close(true);
+                }
+            });
         });
+        if (key === 'password') {
+            form.addEventListener('submit', function (e) {
+                var currentInput = wrap.querySelector('input[name="current_password"]');
+                var newInput = wrap.querySelector('input[name="password"]');
+
+                if (currentInput && currentInput.value === '') {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    setPasswordError('Please enter your current password.');
+                    currentInput.focus();
+                    return;
+                }
+
+                if (newInput && newInput.value.length < 8) {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    setPasswordError('New password must be at least 8 characters long.');
+                    newInput.focus();
+                    return;
+                }
+
+                if (currentInput && newInput && currentInput.value === newInput.value) {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    setPasswordError('New password must be different from your current password.');
+                    newInput.focus();
+                    return;
+                }
+
+                setPasswordError('');
+            });
+        }
         guardSubmit(form);
 
         accountEditors.push({ item: item, close: close });
     });
 
-    var editPersonalBtn   = document.getElementById('btnEditPersonal');
+    var editPersonalBtn = document.getElementById('btnEditPersonal');
     var cancelPersonalBtn = document.getElementById('btnCancelPersonal');
-    var personalView      = document.getElementById('personalViewMode');
-    var personalForm      = document.getElementById('personalEditMode');
+    var personalView = document.getElementById('personalViewMode');
+    var personalForm = document.getElementById('personalEditMode');
 
     if (editPersonalBtn && personalView && personalForm) {
         var firstField = personalForm.querySelector('input:not([type="hidden"]), select');
@@ -224,7 +252,7 @@
         }
 
         function closePersonal() {
-            personalForm.reset();           
+            personalForm.reset();
             personalForm.hidden = true;
             personalView.hidden = false;
             editPersonalBtn.hidden = false;

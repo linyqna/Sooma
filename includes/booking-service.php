@@ -11,6 +11,43 @@ if (!function_exists('e')) {
     }
 }
 
+function bd_validate_booking_window(string $scheduleDate, string $startTime, string $classType = 'Regular'): ?string
+{
+    if (stripos($classType, 'private') !== false) {
+        return null;
+    }
+
+    $tz = new DateTimeZone('Asia/Jakarta');
+    $nowWib = new DateTimeImmutable('now', $tz);
+    $todayStart = $nowWib->setTime(0, 0, 0);
+
+    $cleanDate = trim($scheduleDate);
+    $cleanTime = substr(trim($startTime), 0, 5);
+
+    $startDt = DateTimeImmutable::createFromFormat('!Y-m-d H:i', "{$cleanDate} {$cleanTime}", $tz);
+    $schedDay = DateTimeImmutable::createFromFormat('!Y-m-d', $cleanDate, $tz);
+
+    if (!$startDt || !$schedDay || $schedDay->format('Y-m-d') !== $cleanDate) {
+        return 'Invalid class schedule date or time.';
+    }
+
+    $schedDayStart = $schedDay->setTime(0, 0, 0);
+    $dayDiff = (int) $todayStart->diff($schedDayStart)->format('%r%a');
+
+    if ($dayDiff > 3) {
+        $daysUntilOpen = $dayDiff - 3;
+        $unit = $daysUntilOpen === 1 ? 'day' : 'days';
+        return "This class is not open for booking yet. Upcoming in {$daysUntilOpen} {$unit}.";
+    }
+
+    $secondsUntilStart = $startDt->getTimestamp() - $nowWib->getTimestamp();
+    if ($secondsUntilStart <= 24 * 3600) {
+        return 'Booking for this class is unavailable because it starts in less than 24 hours.';
+    }
+
+    return null;
+}
+
 function bd_pdo(): PDO
 {
     static $cachedPdo = null;
@@ -95,11 +132,6 @@ function bd_ensure_class_type_schema(PDO $pdo): void
 
 function bd_resolve_class_type(PDO $pdo, int $scheduleId, array $classQuery): string
 {
-    $raw = trim((string) ($classQuery['type'] ?? $classQuery['class_type'] ?? $classQuery['type_class'] ?? ''));
-    if ($raw !== '') {
-        return strcasecmp($raw, 'private') === 0 ? 'Private' : 'Regular';
-    }
-
     if ($scheduleId > 0) {
         try {
             $st = $pdo->prepare(
@@ -109,10 +141,17 @@ function bd_resolve_class_type(PDO $pdo, int $scheduleId, array $classQuery): st
                   LIMIT 1"
             );
             $st->execute([':sid' => $scheduleId]);
-            $dbType = (string) ($st->fetchColumn() ?: 'Regular');
-            return strcasecmp($dbType, 'private') === 0 ? 'Private' : 'Regular';
+            $dbType = (string) ($st->fetchColumn() ?: '');
+            if ($dbType !== '') {
+                return strcasecmp($dbType, 'private') === 0 ? 'Private' : 'Regular';
+            }
         } catch (Throwable $e) {
         }
+    }
+
+    $raw = trim((string) ($classQuery['type'] ?? $classQuery['class_type'] ?? $classQuery['type_class'] ?? ''));
+    if ($raw !== '') {
+        return strcasecmp($raw, 'private') === 0 ? 'Private' : 'Regular';
     }
 
     return 'Regular';
@@ -270,6 +309,9 @@ function bd_find_or_create_schedule(PDO $pdo, array $q): ?array
     if ($sid !== '' && ctype_digit((string) $sid) && (int) $sid > 0) {
         $st = $pdo->prepare(
             "SELECT cs.schedule_id AS id,
+                    cs.schedule_date::text AS schedule_date,
+                    SUBSTRING(cs.start_time::text, 1, 5) AS start_time,
+                    SUBSTRING(cs.end_time::text, 1, 5) AS end_time,
                     cs.member_slot AS capacity,
                     COALESCE(mc.price, 120000)::int AS price,
                     COALESCE(NULLIF(TRIM(COALESCE(to_jsonb(cs)->>'class_type', to_jsonb(cs)->>'type')), ''), 'Regular') AS class_type
@@ -285,6 +327,9 @@ function bd_find_or_create_schedule(PDO $pdo, array $q): ?array
 
     $st = $pdo->prepare(
         "SELECT cs.schedule_id AS id,
+                cs.schedule_date::text AS schedule_date,
+                SUBSTRING(cs.start_time::text, 1, 5) AS start_time,
+                SUBSTRING(cs.end_time::text, 1, 5) AS end_time,
                 cs.member_slot AS capacity,
                 COALESCE(mc.price, 120000)::int AS price,
                 COALESCE(NULLIF(TRIM(COALESCE(to_jsonb(cs)->>'class_type', to_jsonb(cs)->>'type')), ''), 'Regular') AS class_type
@@ -477,7 +522,23 @@ function bd_reserve_slot(PDO $pdo, int $scheduleId, int $userId, array $data, ar
             return ['status' => 'error', 'http' => 404, 'message' => 'This class schedule could not be found.'];
         }
 
-        $classType = bd_resolve_class_type($pdo, $scheduleId, $classQuery);
+        $resolvedScheduleId = (int) $schedule['id'];
+        $classType = bd_resolve_class_type($pdo, $resolvedScheduleId, $classQuery);
+
+        $step = 'validate_booking_window';
+        $windowError = bd_validate_booking_window(
+            (string) ($schedule['schedule_date'] ?? $classQuery['date'] ?? ''),
+            (string) ($schedule['start_time'] ?? $classQuery['start'] ?? ''),
+            $classType
+        );
+        if ($windowError !== null) {
+            $pdo->rollBack();
+            return [
+                'status'  => 'unavailable',
+                'http'    => 422,
+                'message' => $windowError,
+            ];
+        }
 
         $step = 'expire_old_holds';
         $expStmt = $pdo->prepare(
@@ -487,7 +548,7 @@ function bd_reserve_slot(PDO $pdo, int $scheduleId, int $userId, array $data, ar
                 AND booking_status = 'waiting_payment'
                 AND expires_at <= clock_timestamp()"
         );
-        $expStmt->execute([':sid' => $scheduleId]);
+        $expStmt->execute([':sid' => $resolvedScheduleId]);
         foreach ($expStmt->fetchAll(PDO::FETCH_COLUMN) as $expBookingId) {
             bd_expire_booking_and_refund_package($pdo, (int) $expBookingId);
         }
@@ -507,7 +568,7 @@ function bd_reserve_slot(PDO $pdo, int $scheduleId, int $userId, array $data, ar
               ORDER BY booking_id DESC LIMIT 1
               FOR UPDATE"
         );
-        $st->execute([':sid' => $scheduleId, ':sess' => $sessionBookingId, ':cid' => $customerId]);
+        $st->execute([':sid' => $resolvedScheduleId, ':sess' => $sessionBookingId, ':cid' => $customerId]);
         $existing = $st->fetch() ?: null;
 
         if ($existing && $existing['status'] !== 'waiting_payment') {
@@ -530,7 +591,7 @@ function bd_reserve_slot(PDO $pdo, int $scheduleId, int $userId, array $data, ar
                JOIN sooma_wellness.bookings b ON b.booking_id = ba.booking_id
               WHERE b.schedule_id = :sid AND b.booking_id <> :ex AND ' . bd_active_hold_sql('b')
         );
-        $st->execute([':sid' => $scheduleId, ':ex' => $excludeId]);
+        $st->execute([':sid' => $resolvedScheduleId, ':ex' => $excludeId]);
         $used = (int) $st->fetchColumn();
         $left = (int) $schedule['capacity'] - $used;
 
@@ -610,7 +671,7 @@ function bd_reserve_slot(PDO $pdo, int $scheduleId, int $userId, array $data, ar
             );
             $st->execute([
                 ':cid'   => $customerId,
-                ':sid'   => $scheduleId,
+                ':sid'   => $resolvedScheduleId,
                 ':m'     => $data['payment_method'],
                 ':upid'  => $selectedPackageId,
                 ':ctype' => $classType,

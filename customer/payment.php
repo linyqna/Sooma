@@ -7,22 +7,99 @@ if (session_status() === PHP_SESSION_NONE) {
 }
 
 $bookingUrl     = 'booking-detail.php';
-$timetableUrl   = 'timetable.php';$transactionUrl = '../customer/profile-transaction.php?tab=pending';
+$timetableUrl   = 'timetable.php';
+$transactionUrl = '../customer/profile-transaction.php?tab=pending';
 $qrImage        = '../assets/images/qris-payment.jpeg';
-$bankName       = 'BCA Sooma Wellness';$maxBytes       = 5 * 1024 * 1024;
+$bankName       = 'BCA Sooma Wellness';
+$bankAccount    = '5105555005';
+$bankHolder     = 'RR VANESSA VIOLETA';
+$maxBytes       = 5 * 1024 * 1024;
 
 require __DIR__ . '/../includes/booking-service.php';
 
-function pay_detect_type(string $path): ?array
-{
-    $h = @file_get_contents($path, false, null, 0, 12);
-    if ($h === false || strlen($h) < 4) {
-        return null;
+if (!function_exists('sw_uploaded_image_to_data_uri')) {
+    function sw_uploaded_image_to_data_uri(
+        array $file,
+        int $maxDim = 900,
+        int $quality = 75,
+        int $maxBytes = 5242880
+    ): string {
+        if (!isset($file['error']) || $file['error'] !== UPLOAD_ERR_OK) {
+            throw new RuntimeException('File upload failed or no file was selected.');
+        }
+
+        if (!is_uploaded_file($file['tmp_name'])) {
+            throw new RuntimeException('Invalid uploaded file source.');
+        }
+
+        if (($file['size'] ?? 0) > $maxBytes) {
+            $maxMb = (int) round($maxBytes / (1024 * 1024));
+            throw new RuntimeException("Image size must be less than {$maxMb}MB.");
+        }
+
+        $allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+        if (function_exists('finfo_open')) {
+            $finfo = finfo_open(FILEINFO_MIME_TYPE);
+            $mime  = finfo_file($finfo, $file['tmp_name']);
+        } else {
+            $imgInfo = @getimagesize($file['tmp_name']);
+            $mime    = $imgInfo['mime'] ?? '';
+        }
+
+        if (!in_array($mime, $allowedTypes, true)) {
+            throw new RuntimeException('Only JPG, PNG, or WEBP images are allowed.');
+        }
+
+        $binaryData = file_get_contents($file['tmp_name']);
+        if ($binaryData === false || $binaryData === '') {
+            throw new RuntimeException('Unable to read uploaded image.');
+        }
+
+        if (function_exists('imagecreatefromstring')) {
+            $srcImg = @imagecreatefromstring($binaryData);
+            if ($srcImg !== false) {
+                if ($mime === 'image/jpeg' && function_exists('exif_read_data')) {
+                    $exif = @exif_read_data($file['tmp_name']);
+                    $orientation = (int) ($exif['Orientation'] ?? 1);
+                    if ($orientation === 3) {
+                        $srcImg = imagerotate($srcImg, 180, 0);
+                    } elseif ($orientation === 6) {
+                        $srcImg = imagerotate($srcImg, -90, 0);
+                    } elseif ($orientation === 8) {
+                        $srcImg = imagerotate($srcImg, 90, 0);
+                    }
+                }
+
+                $origW = imagesx($srcImg);
+                $origH = imagesy($srcImg);
+
+                if ($origW > $maxDim || $origH > $maxDim) {
+                    $ratio = min($maxDim / $origW, $maxDim / $origH);
+                    $newW  = max(1, (int) round($origW * $ratio));
+                    $newH  = max(1, (int) round($origH * $ratio));
+                } else {
+                    $newW = $origW;
+                    $newH = $origH;
+                }
+
+                $dstImg = imagecreatetruecolor($newW, $newH);
+                $white = imagecolorallocate($dstImg, 255, 255, 255);
+                imagefilledrectangle($dstImg, 0, 0, $newW, $newH, $white);
+                imagecopyresampled($dstImg, $srcImg, 0, 0, 0, 0, $newW, $newH, $origW, $origH);
+
+                ob_start();
+                imagejpeg($dstImg, null, $quality);
+                $compressed = ob_get_clean();
+
+                if ($compressed !== false && $compressed !== '') {
+                    $binaryData = $compressed;
+                    $mime       = 'image/jpeg';
+                }
+            }
+        }
+
+        return 'data:' . $mime . ';base64,' . base64_encode($binaryData);
     }
-    if (strncmp($h, "\xFF\xD8\xFF", 3) === 0) return ['ext' => 'jpg',  'mime' => 'image/jpeg'];
-    if (strncmp($h, "\x89PNG", 4) === 0)       return ['ext' => 'png',  'mime' => 'image/png'];
-    if (strncmp($h, 'RIFF', 4) === 0 && substr($h, 8, 4) === 'WEBP') return ['ext' => 'webp', 'mime' => 'image/webp'];
-    return null;
 }
 
 function pay_normalize_category(string $raw): string
@@ -37,29 +114,70 @@ function pay_normalize_category(string $raw): string
     if (str_contains($v, 'yoga')) {
         return 'yoga';
     }
-    return $v;
+    return 'unknown';
 }
 
-function pay_is_package_compatible(array $pkg, string $targetCategory, string$targetClassName = ''): bool
+function pay_normalize_session_scope(string $raw): string
 {
-    $pkgKey = 'all';
-    foreach (['category', 'class_category', 'type', 'class_name', 'name'] as $field) {
-        if (!empty($pkg[$field])) {$norm = pay_normalize_category((string) $pkg[$field]);
+    $v = strtolower(trim($raw));
+    if ($v === '' || str_contains($v, 'all')) {
+        return 'all';
+    }
+    if (str_contains($v, 'private group') || str_contains($v, 'private_group') || str_contains($v, 'private-group') || str_contains($v, 'semi private') || str_contains($v, 'semi-private')) {
+        return 'private_group';
+    }
+    if (str_contains($v, 'private')) {
+        return 'private';
+    }
+    if (str_contains($v, 'group')) {
+        return 'group';
+    }
+    return 'all';
+}
+
+function pay_is_package_compatible(array $pkg, string $targetCategory, string $targetClassName = '', int $attendeeCount = 1): bool
+{
+    $pkgCat = 'all';
+    foreach (['category', 'class_category', 'class_name', 'name'] as $field) {
+        if (!empty($pkg[$field])) {
+            $norm = pay_normalize_category((string) $pkg[$field]);
             if (in_array($norm, ['all', 'pilates', 'yoga'], true)) {
-                $pkgKey =$norm;
+                $pkgCat = $norm;
                 break;
             }
         }
     }
 
-    $targetKey = pay_normalize_category($targetCategory);
-    if (!in_array($targetKey, ['pilates', 'yoga'], true)) {
-        $targetKey = pay_normalize_category($targetClassName);
+    $targetCat = pay_normalize_category($targetCategory);
+    if (!in_array($targetCat, ['pilates', 'yoga'], true)) {
+        $targetCat = pay_normalize_category($targetClassName);
     }
-    if ($pkgKey === 'all' || !in_array($targetKey, ['pilates', 'yoga'], true)) {
-        return true;
+
+    if ($pkgCat !== 'all' && in_array($targetCat, ['pilates', 'yoga'], true) && $pkgCat !== $targetCat) {
+        return false;
     }
-    return $pkgKey ===$targetKey;
+
+    $pkgScope = 'all';
+    foreach (['pkg_class_type', 'name', 'category', 'type'] as $field) {
+        if (!empty($pkg[$field])) {
+            $scope = pay_normalize_session_scope((string) $pkg[$field]);
+            if ($scope !== 'all') {
+                $pkgScope = $scope;
+                break;
+            }
+        }
+    }
+
+    $targetScope = pay_normalize_session_scope($targetCategory . ' ' . $targetClassName);
+    if ($targetScope === 'private' && $attendeeCount > 1) {
+        $targetScope = 'private_group';
+    }
+
+    if ($pkgScope !== 'all' && $targetScope !== 'all' && $pkgScope !== $targetScope) {
+        return false;
+    }
+
+    return true;
 }
 
 function pay_format_short_date(?string $raw): string
@@ -82,11 +200,19 @@ $statusLabels = [
     'rejected'  => 'Payment Rejected',
 ];
 
-$sessionUser = $_SESSION['user'] ?? [];$userId      = (int) ($sessionUser['id'] ?? $sessionUser['user_id'] ?? 0);
-$draft       =$_SESSION['booking_draft'] ?? [];
-$dbId        = (int) ($_GET['id'] ?? $draft['db_id'] ?? $draft['id'] ?? 0);
+$sessionUser = $_SESSION['user'] ?? [];
+$userId      = (int) ($sessionUser['id'] ?? $sessionUser['user_id'] ?? 0);
+$draft       = $_SESSION['booking_draft'] ?? [];
+$dbId        = (int) ($_GET['id'] ?? $_GET['booking_id'] ?? $draft['db_id'] ?? $draft['id'] ?? 0);
+$isPrivateQs = (($_GET['type'] ?? '') === 'private');
 
-if ($dbId <= 0 ||$userId <= 0) {
+if ($userId <= 0) {
+    $redirectUrl = '/customer/payment.php' . (!empty($_GET) ? '?' . http_build_query($_GET) : '');
+    header('Location: ../login-regist/index.php?page=login&redirect=' . urlencode($redirectUrl));
+    exit;
+}
+
+if ($dbId <= 0) {
     header('Location: ' . $timetableUrl);
     exit;
 }
@@ -103,10 +229,10 @@ try {
         select b.booking_id as id,
                coalesce(b.booking_code, 'BK-' || lpad(b.booking_id::text, 4, '0')) as booking_code,
                b.booking_status as status,
-               b.payment_type_choice as payment_method,
+               coalesce(nullif(trim(b.payment_type_choice), ''), 'dropin') as payment_method,
                b.payment_id,
                b.user_package_id,
-               b.expires_at,
+               coalesce(b.expires_at, b.booked_at + interval '30 minutes') as expires_at,
                c.customer_id,
                c.user_id,
                p.payment_proof,
@@ -115,15 +241,23 @@ try {
                coalesce(p.admin_note, '') as payment_admin_note,
                coalesce(mc.class_name, '') as class_name,
                coalesce(cs.class_type, '') as class_type,
-               (select count(*) from sooma_wellness.booking_attendees ba where ba.booking_id = b.booking_id) as attendee_count,
-               (
+               greatest(
+                   1,
                    (select count(*) from sooma_wellness.booking_attendees ba where ba.booking_id = b.booking_id)
-                   * coalesce(mc.price, 120000)::int
+               )::int as attendee_count,
+               (
+                   greatest(
+                       1,
+                       (select count(*) from sooma_wellness.booking_attendees ba where ba.booking_id = b.booking_id)
+                   ) * coalesce(mc.price, 120000)::int
                ) as total_payment,
-               greatest(0, ceil(extract(epoch from (b.expires_at - clock_timestamp()))))::int as remaining
+               greatest(
+                   0,
+                   ceil(extract(epoch from (coalesce(b.expires_at, b.booked_at + interval '30 minutes') - clock_timestamp())))
+               )::int as remaining
           from sooma_wellness.bookings b
           join sooma_wellness.customers c on c.customer_id = b.customer_id
-          left join sooma_wellness.class_schedules cs on cs.schedule_id = b.schedule_id
+          left join sooma_wellness.class_schedules cs on cs.schedule_id = coalesce(b.reschedule_schedule_id, b.schedule_id)
           left join sooma_wellness.master_classes mc on mc.class_id = cs.class_id
           left join sooma_wellness.payments p on p.payment_id = b.payment_id
          where b.booking_id = :id
@@ -147,6 +281,11 @@ try {
                        nullif(trim(to_jsonb(pkg)->>'variant_label'), ''),
                        coalesce(pkg.total_sessions, 1)::text || ' Sessions'
                    ) as type,
+                   coalesce(
+                       nullif(trim(to_jsonb(pkg)->>'class_type'), ''),
+                       nullif(trim(to_jsonb(pkg)->>'package_type'), ''),
+                       ''
+                   ) as pkg_class_type,
                    coalesce(mc.class_name, 'All Classes') as category,
                    up.purchased_at,
                    up.expired_at,
@@ -156,11 +295,14 @@ try {
               left join sooma_wellness.master_classes mc on mc.class_id = pkg.class_id
              where up.customer_id = :cid
                and coalesce(nullif(trim(to_jsonb(up)->>'status'), ''), 'active') = 'active'
-               and up.remaining_sessions > 0
+               and (up.remaining_sessions > 0 or up.user_package_id = :held_upid)
                and (up.expired_at is null or up.expired_at > clock_timestamp())
              order by up.purchased_at asc, up.user_package_id asc
         ");
-        $stPkgs->execute([':cid' => (int) $booking['customer_id']]);
+        $stPkgs->execute([
+            ':cid'       => (int) $booking['customer_id'],
+            ':held_upid' => (int) ($booking['user_package_id'] ?? 0),
+        ]);
         $userPackages = $stPkgs->fetchAll(PDO::FETCH_ASSOC) ?: [];
     }
 
@@ -219,7 +361,7 @@ try {
                    updated_at = clock_timestamp()
              where booking_id = :id
                and booking_status = 'waiting_payment'
-               and expires_at <= clock_timestamp()
+               and coalesce(expires_at, booked_at + interval '30 minutes') <= clock_timestamp()
         ")->execute([':id' => $dbId]);
         $booking['status'] = 'expired';
     }
@@ -234,6 +376,15 @@ if (!$booking) {
     header('Location: ' . $timetableUrl);
     exit;
 }
+
+$savedPreselectedUpId = (int) (
+    !empty($booking['user_package_id']) ? $booking['user_package_id'] : (
+        !empty($_SESSION['booking_selected_package'][$dbId]) ? $_SESSION['booking_selected_package'][$dbId] : (
+            $_SESSION['booking_draft']['selected_user_package_id'] ?? 0
+        )
+    )
+);
+unset($_SESSION['booking_draft']);
 
 if (empty($_SESSION['csrf'])) {
     $_SESSION['csrf'] = bin2hex(random_bytes(32));
@@ -263,14 +414,14 @@ $canReuploadReceipt         = ($isWrongReceiptRejected || $isInsufficientFundsRe
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $wantsJson = ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') === 'fetch';
 
-    $reply = function (bool $ok, string $message, int $code = 200) use ($wantsJson, &$booking, $statusLabels, $dbId, $canReuploadReceipt): void {
+    $reply = function (bool $ok, string $message, int $code = 200) use ($wantsJson, &$booking, $statusLabels, $dbId, $canReuploadReceipt, $isPrivateQs): void {
         $rawSt = strtolower((string) ($booking['status'] ?? ''));
         if ($rawSt === 'payment_rejected') {
             $status = $canReuploadReceipt ? 'waiting' : 'rejected';
         } else {
             $status = bd_ui_status($rawSt);
         }
-
+      
         if ($wantsJson) {
             while (ob_get_level() > 0) {
                 ob_end_clean();
@@ -286,7 +437,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit;
         }
         $_SESSION['pay_flash'] = ['type' => $ok ? 'success' : 'error', 'message' => $message];
-        header('Location: payment.php?id=' . $dbId);
+        $redir = 'payment.php?id=' . $dbId . ($isPrivateQs ? '&type=private' : '');
+        header('Location: ' . $redir);
         exit;
     };
 
@@ -304,61 +456,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     $action        = (string) ($_POST['action'] ?? '');
-    $paymentMethod = (string) ($booking['payment_method'] ?? '');
+    $paymentMethod = trim((string) ($booking['payment_method'] ?? ''));
+    if ($paymentMethod === '') {
+        $paymentMethod = 'dropin';
+    }
 
-    if ($action === 'payment_proof' && ($paymentMethod === 'dropin' || $canReuploadReceipt)) {
+    if ($action === 'payment_proof' && ($paymentMethod !== 'package' || $canReuploadReceipt)) {
         $f = $_FILES['receipt'] ?? null;
 
-        if (!$f || $f['error'] === UPLOAD_ERR_NO_FILE) {
+        if (!$f || ($f['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
             $reply(false, 'Please choose a payment receipt first.');
         }
-        if ($f['error'] === UPLOAD_ERR_INI_SIZE || $f['error'] === UPLOAD_ERR_FORM_SIZE || $f['size'] > $maxBytes) {
-            $reply(false, 'File is too large. Maximum size is 5 MB.');
-        }
-        if ($f['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($f['tmp_name'])) {
-            $reply(false, 'Upload failed. Please try again.', 500);
-        }
 
-        $detected = pay_detect_type($f['tmp_name']);
-        if ($detected === null) {
-            $reply(false, 'Only JPG, PNG, or WEBP images are allowed.');
+        try {
+            $proofDataUri = sw_uploaded_image_to_data_uri($f, 900, 75, $maxBytes);
+        } catch (RuntimeException $ex) {
+            $reply(false, $ex->getMessage(), 422);
+            return;
         }
 
-        $binaryData = @file_get_contents($f['tmp_name']);
-        if ($binaryData === false) {
-            $reply(false, 'Could not read the uploaded file. Please try again.', 500);
-        }
-
-        $mime = $detected['mime'];
-
-        if (function_exists('imagecreatefromstring')) {
-            $srcImg = @imagecreatefromstring($binaryData);
-            if ($srcImg !== false) {
-                $origW  = imagesx($srcImg);
-                $origH  = imagesy($srcImg);
-                $maxDim = 900;
-
-                if ($origW > $maxDim || $origH > $maxDim) {
-                    $ratio  = min($maxDim / $origW, $maxDim / $origH);
-                    $newW   = (int) round($origW * $ratio);
-                    $newH   = (int) round($origH * $ratio);
-                    $dstImg = imagecreatetruecolor($newW, $newH);
-                    imagecopyresampled($dstImg, $srcImg, 0, 0, 0, 0, $newW, $newH, $origW, $origH);
-                    imagedestroy($srcImg);
-                    $srcImg = $dstImg;
-                }
-
-                ob_start();
-                imagejpeg($srcImg, null, 78);
-                $binaryData = ob_get_clean();
-                imagedestroy($srcImg);
-                $mime = 'image/jpeg';
-            }
-        }
-
-        $proofDataUri = 'data:' . $mime . ';base64,' . base64_encode($binaryData);
-        $amount       = max(0, (int) $booking['total_payment']);
-        $step         = 'init';
+        $amount = max(0, (int) $booking['total_payment']);
+        $step   = 'init';
 
         try {
             $pdo->beginTransaction();
@@ -369,7 +487,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $upPay = $pdo->prepare("
                     update sooma_wellness.payments
                        set gross_amount = :amount,
-                           payment_method = 'qris',
+                           payment_method = 'bank_transfer',
                            payment_proof = :proof,
                            verification_status = 'pending',
                            rejection_reason = null,
@@ -394,7 +512,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         uploaded_at
                     ) values (
                         :amount,
-                        'qris',
+                        'bank_transfer',
                         :proof,
                         'pending',
                         null,
@@ -448,19 +566,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'confirm_package' && $paymentMethod === 'package' && !$isWrongReceiptRejected) {
         $requiredSessions = max(1, (int) $booking['attendee_count']);
         $postedUpId       = (int) ($_POST['user_package_id'] ?? $_POST['package_id'] ?? 0);
-        $fallbackUpId     = (int) (
-            $booking['user_package_id']
-            ?? $_SESSION['booking_selected_package'][$dbId]
-            ?? $_SESSION['booking_draft']['selected_user_package_id']
-            ?? 0
-        );
-        $requestedUpId = $postedUpId > 0 ? $postedUpId : $fallbackUpId;
+        $fallbackUpId     = $savedPreselectedUpId;
+        $requestedUpId    = $postedUpId > 0 ? $postedUpId : $fallbackUpId;
 
         try {
             $pdo->beginTransaction();
 
             $stLockBook = $pdo->prepare("
-                select b.booking_id, b.customer_id, b.booking_status, b.expires_at
+                select b.booking_id, b.customer_id, b.booking_status, b.expires_at, b.user_package_id
                   from sooma_wellness.bookings b
                  where b.booking_id = :id
                  for update
@@ -478,33 +591,48 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $reply(false, 'This booking can no longer be confirmed. Please refresh the page.', 409);
             }
 
+            $alreadyDeductedUpId = (int) ($lockedBook['user_package_id'] ?? 0);
+
             $stLockPkgs = $pdo->prepare("
                 select up.user_package_id,
                        up.remaining_sessions,
                        coalesce(pkg.package_name, 'Class Package') as name,
+                       coalesce(
+                           nullif(trim(to_jsonb(pkg)->>'variant_label'), ''),
+                           coalesce(pkg.total_sessions, 1)::text || ' Sessions'
+                       ) as type,
+                       coalesce(
+                           nullif(trim(to_jsonb(pkg)->>'class_type'), ''),
+                           nullif(trim(to_jsonb(pkg)->>'package_type'), ''),
+                           ''
+                       ) as pkg_class_type,
                        coalesce(mc.class_name, 'All Classes') as category
                   from sooma_wellness.user_packages up
                   join sooma_wellness.packages pkg on pkg.package_id = up.package_id
                   left join sooma_wellness.master_classes mc on mc.class_id = pkg.class_id
                  where up.customer_id = :cid
                    and coalesce(nullif(trim(to_jsonb(up)->>'status'), ''), 'active') = 'active'
-                   and up.remaining_sessions > 0
+                   and (up.remaining_sessions > 0 or up.user_package_id = :held_upid)
                    and (up.expired_at is null or up.expired_at > clock_timestamp())
                  order by up.purchased_at asc, up.user_package_id asc
                  for update of up
             ");
-            $stLockPkgs->execute([':cid' => (int) $lockedBook['customer_id']]);
+            $stLockPkgs->execute([
+                ':cid'       => (int) $lockedBook['customer_id'],
+                ':held_upid' => $alreadyDeductedUpId,
+            ]);
             $lockedPackages = $stLockPkgs->fetchAll(PDO::FETCH_ASSOC) ?: [];
 
             $chosenPackage = null;
             if ($requestedUpId > 0) {
                 foreach ($lockedPackages as $lp) {
                     if ((int) $lp['user_package_id'] === $requestedUpId) {
-                        if (!pay_is_package_compatible($lp, (string) $booking['class_type'], (string) $booking['class_name'])) {
+                        if (!pay_is_package_compatible($lp, (string) $booking['class_type'], (string) $booking['class_name'], $requiredSessions)) {
                             $pdo->rollBack();
                             $reply(false, 'Selected package is not applicable for this class.', 422);
                         }
-                        if ((int) $lp['remaining_sessions'] < $requiredSessions) {
+                        $effectiveRem = (int) $lp['remaining_sessions'] + ($requestedUpId === $alreadyDeductedUpId ? $requiredSessions : 0);
+                        if ($effectiveRem < $requiredSessions) {
                             $pdo->rollBack();
                             $reply(false, 'Selected package does not have enough remaining sessions.', 422);
                         }
@@ -518,9 +646,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             } else {
                 foreach ($lockedPackages as $lp) {
+                    $lpId = (int) $lp['user_package_id'];
+                    $effectiveRem = (int) $lp['remaining_sessions'] + ($lpId === $alreadyDeductedUpId ? $requiredSessions : 0);
                     if (
-                        pay_is_package_compatible($lp, (string) $booking['class_type'], (string) $booking['class_name'])
-                        && (int) $lp['remaining_sessions'] >= $requiredSessions
+                        pay_is_package_compatible($lp, (string) $booking['class_type'], (string) $booking['class_name'], $requiredSessions)
+                        && $effectiveRem >= $requiredSessions
                     ) {
                         $chosenPackage = $lp;
                         break;
@@ -534,20 +664,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $targetUpId = (int) $chosenPackage['user_package_id'];
 
-            $stDeduct = $pdo->prepare("
-                update sooma_wellness.user_packages
-                   set remaining_sessions = remaining_sessions - :qty
-                 where user_package_id    = :upid
-                   and remaining_sessions >= :qty
-            ");
-            $stDeduct->execute([
-                ':qty'  => $requiredSessions,
-                ':upid' => $targetUpId,
-            ]);
+            if ($alreadyDeductedUpId !== $targetUpId) {
+                if ($alreadyDeductedUpId > 0) {
+                    $pdo->prepare("
+                        update sooma_wellness.user_packages
+                           set remaining_sessions = remaining_sessions + :qty
+                         where user_package_id    = :old_upid
+                    ")->execute([
+                        ':qty'      => $requiredSessions,
+                        ':old_upid' => $alreadyDeductedUpId,
+                    ]);
+                }
 
-            if ($stDeduct->rowCount() !== 1) {
-                $pdo->rollBack();
-                $reply(false, 'Failed to deduct package sessions. Please try again.', 409);
+                $stDeduct = $pdo->prepare("
+                    update sooma_wellness.user_packages
+                       set remaining_sessions = remaining_sessions - :qty
+                     where user_package_id    = :upid
+                       and remaining_sessions >= :qty
+                ");
+                $stDeduct->execute([
+                    ':qty'  => $requiredSessions,
+                    ':upid' => $targetUpId,
+                ]);
+
+                if ($stDeduct->rowCount() !== 1) {
+                    $pdo->rollBack();
+                    $reply(false, 'Failed to deduct package sessions. Please try again.', 409);
+                }
             }
 
             $stmt = $pdo->prepare("
@@ -574,7 +717,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             $pdo->commit();
-            unset($_SESSION['booking_draft']['selected_user_package_id'], $_SESSION['booking_selected_package'][$dbId]);
+            unset($_SESSION['booking_selected_package'][$dbId]);
 
             $booking['status']          = 'confirmed';
             $booking['user_package_id'] = $targetUpId;
@@ -626,29 +769,23 @@ $compatiblePayPackages = [];
 $earliestPayPackageId  = 0;
 if ($showPackageView) {
     foreach ($userPackages as $up) {
-        $isCompat = pay_is_package_compatible($up, (string) $booking['class_type'], (string) $booking['class_name']);
-        $up['is_compatible'] = $isCompat;
+        $isCompat = pay_is_package_compatible($up, (string) $booking['class_type'], (string) $booking['class_name'], $attendeeCnt);
+        if (!$isCompat) {
+            continue;
+        }
+        $up['is_compatible'] = true;
         $compatiblePayPackages[] = $up;
-        if ($isCompat && $earliestPayPackageId === 0 && (int) $up['remaining'] >= $attendeeCnt) {
+        $effRem = (int) $up['remaining'] + ((int) $up['user_package_id'] === $savedPreselectedUpId ? $attendeeCnt : 0);
+        if ($earliestPayPackageId === 0 && $effRem >= $attendeeCnt) {
             $earliestPayPackageId = (int) $up['user_package_id'];
         }
     }
-    if ($earliestPayPackageId === 0) {
-        foreach ($compatiblePayPackages as $up) {
-            if (!empty($up['is_compatible'])) {
-                $earliestPayPackageId = (int) $up['user_package_id'];
-                break;
-            }
-        }
+    if ($earliestPayPackageId === 0 && !empty($compatiblePayPackages)) {
+        $earliestPayPackageId = (int) $compatiblePayPackages[0]['user_package_id'];
     }
 }
 
-$preselectedUpId = (int) (
-    $booking['user_package_id']
-    ?? $_SESSION['booking_selected_package'][$dbId]
-    ?? $_SESSION['booking_draft']['selected_user_package_id']
-    ?? 0
-);
+$preselectedUpId = $savedPreselectedUpId;
 $hasValidPreselection = false;
 foreach ($compatiblePayPackages as $up) {
     if ((int) $up['user_package_id'] === $preselectedUpId && !empty($up['is_compatible'])) {
@@ -675,7 +812,7 @@ unset($_SESSION['pay_flash']);
 $activeMessage = $rejectNotice !== '' ? $rejectNotice : ($flash['message'] ?? '');
 $activeMsgType = $rejectNotice !== '' ? 'error' : ($flash['type'] ?? '');
 
-$formAction = 'payment.php?id=' . $dbId;
+$formAction = 'payment.php?id=' . $dbId . ($isPrivateQs ? '&type=private' : '');
 $backUrl    = $bookingUrl;
 $classQuery = $_SESSION['booking_draft']['class'] ?? [];
 if (!empty($classQuery) && is_array($classQuery)) {
@@ -683,11 +820,11 @@ if (!empty($classQuery) && is_array($classQuery)) {
 }
 
 $steps = [
-    ['Take Picture of QR Code',        'Take a picture of the QR code if you are using a different device to complete the payment'],
-    ['Open E-Wallet / Bank App',       'Open your E-Wallet app (GoPay, OVO, ShopeePay, DANA, BCA, Mandiri, etc.) and select the Scan/Pay/QRIS menu'],
-    ['Upload Picture / Scan QR Code',  'Select the picture you took of the QR Code or scan the QR code displayed directly'],
-    ['Confirm & Enter PIN',            'Check the payment amount, confirm the merchant’s name, and then complete the transaction with your PIN'],
-    ['Upload Payment Receipt',         'Save the payment receipt, then upload it to the Upload Payment Receipt section within the payment gateway'],
+    ['Open Mobile Banking / ATM',     'Open your Mobile Banking app (BCA Mobile, myBCA, Mandiri, BRI, etc.) or visit the nearest ATM and select the Transfer menu'],
+    ['Select Destination Bank',       'Choose Bank BCA as the destination bank and enter the account number ' . $bankAccount . ' (' . $bankHolder . ')'],
+    ['Enter Exact Transfer Amount',   'Input the exact Total Payment amount displayed on this page so your payment can be verified quickly'],
+    ['Confirm & Complete Transfer',   'Double-check the recipient name (' . $bankHolder . ') and amount, then authorize the transfer with your PIN'],
+    ['Upload Transfer Receipt',       'Save or screenshot the transfer receipt, then upload it to the Upload Payment Receipt section on this page'],
 ];
 
 $pageTitle  = 'Payment Gateway';
@@ -710,21 +847,22 @@ require __DIR__ . '/../includes/header.php';
 </noscript>
 
 <main class="pay-page" id="pay-root"
+    data-booking-id="<?= $dbId ?>"
     data-status="<?= e($status) ?>" data-remaining="<?= $remaining ?>"
-    data-max="<?= $maxBytes ?>" data-mode="<?= $showPackageView ? 'package' : 'qr' ?>"
+    data-max="<?= $maxBytes ?>" data-mode="<?= $isPackage ? 'package' : 'bank' ?>"
     data-reject-reason="<?= e($rejectReason) ?>" data-can-reupload="<?= $canReuploadReceipt ? '1' : '0' ?>">
 
     <a href="<?= e($backUrl) ?>" class="pay-back">
         <span class="pay-back__icon"><i class="ph ph-caret-left"></i></span>
         <span>Booking Detail</span>
     </a>
-
+  
     <h1 class="pay-title">Payment Gateway</h1>
 
     <div class="pay-layout">
 
-        <section class="pay-left" aria-label="Payment QR code">
-            <?php if ($showPackageView): ?>
+        <section class="pay-left" aria-label="Payment details and receipt upload">
+            <?php if ($isPackage): ?>
                 <div class="pay-package-box">
                     <i class="ph ph-package"></i>
                     <h2>Pay with Package Plan</h2>
@@ -735,24 +873,26 @@ require __DIR__ . '/../includes/header.php';
                         <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
                         <input type="hidden" name="action" value="confirm_package">
 
-                        <?php if (!empty($compatiblePayPackages) && $canUpload): ?>
-                            <div class="pay-pkg-selector" id="pay-pkg-selector">
+                        <?php if (!empty($compatiblePayPackages) && $canUpload):
+                            $hasMultiplePackages = count($compatiblePayPackages) > 1;
+                        ?>
+                            <div class="pay-pkg-selector" id="pay-pkg-selector" data-single="<?= $hasMultiplePackages ? '0' : '1' ?>">
                                 <div class="pay-pkg-selector__head">
                                     <span class="pay-pkg-selector__title">Select Package</span>
-                                    <button type="button" class="pay-pkg-selector__clear" id="pay-pkg-clear" <?= $preselectedUpId > 0 ? '' : 'hidden' ?>>
-                                        Use Earliest (Default)
-                                    </button>
+                                    <?php if ($hasMultiplePackages): ?>
+                                        <button type="button" class="pay-pkg-selector__clear" id="pay-pkg-clear" <?= $preselectedUpId > 0 ? '' : 'hidden' ?>>
+                                            Use Earliest Package
+                                        </button>
+                                    <?php endif; ?>
                                 </div>
-                                <p class="pay-pkg-selector__hint">
-                                    Leave unselected to automatically use your earliest purchased compatible package.
-                                </p>
                                 <?php foreach ($compatiblePayPackages as $up):
                                     $upId       = (int) $up['user_package_id'];
                                     $isCompat   = !empty($up['is_compatible']);
-                                    $hasEnough  = (int) $up['remaining'] >= $attendeeCnt;
+                                    $effRem     = (int) $up['remaining'] + ($upId === $savedPreselectedUpId ? $attendeeCnt : 0);
+                                    $hasEnough  = $effRem >= $attendeeCnt;
                                     $canPick    = $isCompat && $hasEnough;
                                     $isEarliest = ($upId === $earliestPayPackageId);
-                                    $isChecked  = ($canPick && $upId === $preselectedUpId);
+                                    $isChecked  = ($canPick && ($upId === $preselectedUpId || !$hasMultiplePackages));
                                 ?>
                                     <label class="pay-pkg-option<?= !$canPick ? ' is-disabled' : '' ?>">
                                         <input type="radio"
@@ -765,7 +905,7 @@ require __DIR__ . '/../includes/header.php';
                                             <span>
                                                 <span class="pay-pkg-option__name">
                                                     <?= e($up['name']) ?>
-                                                    <?php if ($isEarliest): ?>
+                                                    <?php if ($isEarliest && $hasMultiplePackages): ?>
                                                         <span class="pay-pkg-option__tag">Earliest Purchased</span>
                                                     <?php endif; ?>
                                                 </span>
@@ -788,56 +928,93 @@ require __DIR__ . '/../includes/header.php';
                         <?php endif; ?>
 
                         <button type="submit" class="pay-upload-btn" <?= $canUpload ? '' : 'disabled' ?>>
-                            <i class="ph ph-check-circle"></i><span>Confirm Booking</span>
+                            <i class="ph ph-check-circle"></i><span><?= $status === 'confirmed' ? 'Processed' : 'Confirm Booking' ?></span>
                         </button>
                     </form>
                     <p class="pay-message <?= $activeMsgType ? 'is-' . e($activeMsgType) : '' ?>" id="pay-message" role="status" aria-live="polite"><?= e($activeMessage) ?></p>
                 </div>
             <?php else: ?>
                 <?php if ($showPaymentInfo): ?>
-                    <p class="pay-hint"><i class="ph ph-scan"></i> <?= $isInsufficientFundsRejected ? 'Transfer Kekurangan ke Rekening / QR Code' : 'Scan or Screenshot QR Code to Pay' ?></p>
+                  <div class="pay-package-box pay-bank-box">
+                      <i class="ph ph-bank"></i>
+                      <h2>Bank Transfer</h2>
+                      <p><?= $isInsufficientFundsRejected ? 'Transfer the remaining balance to the bank account below and upload your receipt.' : 'Transfer the exact amount to the bank account below and upload your receipt.' ?></p>
 
-                    <div class="pay-qr">
-                        <img src="<?= e($qrImage) ?>" alt="QR code for payment of <?= e('Rp' . number_format($total, 0, '.', ',')) ?>"
-                            onerror="this.hidden=true;this.nextElementSibling.hidden=false;">
-                        <div class="pay-qr__fallback" hidden>QR code image not found.<br><small><?= e($qrImage) ?></small></div>
-                    </div>
-                <?php else: ?>
-                    <p class="pay-hint"><i class="ph ph-upload-simple"></i> Upload Payment Receipt yang sesuai</p>
-                <?php endif; ?>
+                      <div class="pay-bank-card">
+                          <div class="pay-bank-card__main">
+                              <h3 class="pay-bank-card__bank"><?= e($bankName) ?></h3>
+                              <p class="pay-bank-card__label">Account Number</p>
+                              <div class="pay-bank-card__number-row">
+                                  <span class="pay-bank-card__account" id="pay-bank-account" title="Click to copy"><?= e(preg_replace('/\s+/', '', $bankAccount)) ?></span>
+                                  <button type="button" id="pay-copy-account" class="pay-copy-btn">
+                                      <i class="ph ph-copy"></i>
+                                      <span id="pay-copy-label">Copy</span>
+                                  </button>
+                              </div>
+                          </div>
+                          <div class="pay-bank-card__foot">
+                              <span class="pay-bank-card__holder">Account Name</span>
+                              <strong><?= e($bankHolder) ?></strong>
+                          </div>
+                      </div>
+                  </div>
+              <?php else: ?>
+                  <p class="pay-hint"><i class="ph ph-upload-simple"></i> Upload Payment Receipt yang sesuai</p>
+              <?php endif; ?>
 
-                <form id="pay-upload-form" class="pay-upload" method="post" action="<?= e($formAction) ?>"
-                    enctype="multipart/form-data" novalidate>
-                    <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
-                    <input type="hidden" name="action" value="payment_proof">
-                    <input type="file" id="pay-receipt" name="receipt" class="pay-file"
-                        accept="image/jpeg,image/png,image/webp" <?= $canUpload ? '' : 'disabled' ?>>
+              <form id="pay-upload-form" class="pay-upload" method="post" action="<?= e($formAction) ?>"
+                  enctype="multipart/form-data" novalidate>
+                  <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
+                  <input type="hidden" name="action" value="payment_proof">
+                  <input type="file" id="pay-receipt" name="receipt" class="pay-file"
+                      accept="image/jpeg,image/png,image/webp" <?= $canUpload ? '' : 'disabled' ?>>
 
-                    <label for="pay-receipt" id="pay-upload-btn"
-                        class="pay-upload-btn <?= $canUpload ? '' : 'is-disabled' ?>"
-                        role="button" tabindex="<?= $canUpload ? '0' : '-1' ?>" aria-disabled="<?= $canUpload ? 'false' : 'true' ?>">
-                        <i class="ph ph-upload-simple"></i><span><?= $isInsufficientFundsRejected ? 'Upload Receipt Kekurangan' : 'Upload Payment Receipt' ?></span>
-                    </label>
+                  <label for="pay-receipt" id="pay-upload-btn"
+                      class="pay-upload-btn <?= $canUpload ? '' : 'is-disabled' ?>"
+                      role="button" tabindex="<?= $canUpload ? '0' : '-1' ?>" aria-disabled="<?= $canUpload ? 'false' : 'true' ?>">
+                      <i class="ph ph-upload-simple"></i><span><?= $isInsufficientFundsRejected ? 'Upload Receipt Kekurangan' : 'Upload Payment Receipt' ?></span>
+                  </label>
 
-                    <div class="pay-preview" id="pay-preview" <?= $receipt ? '' : 'hidden' ?>>
-                        <div class="pay-preview__thumb" id="pay-thumb"><i class="ph ph-file"></i></div>
-                        <div class="pay-preview__meta">
-                            <span class="pay-preview__name" id="pay-file-name"><?= e($receipt['original'] ?? '') ?></span>
-                            <span class="pay-preview__size" id="pay-file-size"><?= $receipt ? 'Submitted' : '' ?></span>
+                  <div class="pay-preview" id="pay-preview" <?= $receipt ? '' : 'hidden' ?>>
+                      <div class="pay-preview__thumb" id="pay-thumb"><i class="ph ph-file"></i></div>
+                      <div class="pay-preview__meta">
+                          <span class="pay-preview__name" id="pay-file-name"><?= e($receipt['original'] ?? '') ?></span>
+                          <span class="pay-preview__size" id="pay-file-size"><?= $receipt ? 'Submitted' : '' ?></span>
                         </div>
-                        <button type="button" class="pay-preview__remove" id="pay-remove" aria-label="Remove file" <?= $receipt ? 'hidden' : '' ?>>
-                            <i class="ph ph-x"></i>
-                        </button>
                     </div>
 
-                    <button type="submit" class="pay-submit" id="pay-submit" hidden>
-                        <i class="ph ph-paper-plane-tilt"></i><span>Submit Receipt</span>
-                    </button>
+                    <form id="pay-upload-form" class="pay-upload pay-bank-upload" method="post" action="<?= e($formAction) ?>"
+                        enctype="multipart/form-data" novalidate>
+                        <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
+                        <input type="hidden" name="action" value="payment_proof">
+                        <input type="file" id="pay-receipt" name="receipt" class="pay-file"
+                            accept="image/jpeg,image/png,image/webp" <?= $canUpload ? '' : 'disabled' ?>>
 
-                    <p class="pay-message <?= $activeMsgType ? 'is-' . e($activeMsgType) : '' ?>" id="pay-message" role="status" aria-live="polite"><?= e($activeMessage) ?></p>
-                </form>
-            <?php endif; ?>
-        </section>
+                        <label for="pay-receipt" id="pay-upload-btn"
+                            class="pay-upload-btn <?= $canUpload ? '' : 'is-disabled' ?>"
+                            role="button" tabindex="<?= $canUpload ? '0' : '-1' ?>" aria-disabled="<?= $canUpload ? 'false' : 'true' ?>">
+                            <i class="ph ph-upload-simple"></i><span>Upload Payment Receipt</span>
+                        </label>
+
+                        <div class="pay-preview" id="pay-preview" <?= $receipt ? '' : 'hidden' ?>>
+                            <div class="pay-preview__thumb" id="pay-thumb"><i class="ph ph-file"></i></div>
+                            <div class="pay-preview__meta">
+                                <span class="pay-preview__name" id="pay-file-name"><?= e($receipt['original'] ?? '') ?></span>
+                                <span class="pay-preview__size" id="pay-file-size"><?= $receipt ? 'Submitted' : '' ?></span>
+                            </div>
+                            <button type="button" class="pay-preview__remove" id="pay-remove" aria-label="Remove file" <?= $receipt ? 'hidden' : '' ?>>
+                                <i class="ph ph-x"></i>
+                            </button>
+                        </div>
+
+                        <button type="submit" class="pay-submit" id="pay-submit" hidden>
+                      <i class="ph ph-paper-plane-tilt"></i><span>Submit Receipt</span>
+                  </button>
+
+                  <p class="pay-message <?= $activeMsgType ? 'is-' . e($activeMsgType) : '' ?>" id="pay-message" role="status" aria-live="polite"><?= e($activeMessage) ?></p>
+              </form>
+          <?php endif; ?>
+      </section>
 
         <section class="pay-right" aria-label="Payment details">
             <div class="pay-badge-row">
@@ -898,41 +1075,123 @@ require __DIR__ . '/../includes/header.php';
 </main>
 
 <script>
-(function() {
-    var pkgForm = document.getElementById('pay-package-form');
-    if (!pkgForm) return;
-    var clearBtn = document.getElementById('pay-pkg-clear');
-    var radios = Array.prototype.slice.call(pkgForm.querySelectorAll('input[name="user_package_id"]'));
+    (function() {
+        var locked = false;
 
-    function syncPayPackageHighlight() {
-        var checked = radios.find(function(r) { return r.checked && !r.disabled; });
-        var earliest = radios.find(function(r) { return !r.disabled && r.dataset.earliest === '1'; })
-            || radios.find(function(r) { return !r.disabled; });
+        function lockHistory() {
+            if (!window.history || !window.history.pushState) return;
+            window.history.pushState({
+                paymentLocked: true
+            }, '', window.location.href);
+            locked = true;
+        }
 
-        radios.forEach(function(r) {
-            var wrap = r.closest('.pay-pkg-option');
-            if (wrap) {
-                wrap.classList.toggle('is-auto-default', !checked && r === earliest);
+        lockHistory();
+        ['pointerdown', 'keydown', 'touchstart'].forEach(function(evt) {
+            window.addEventListener(evt, function once() {
+                if (!locked) lockHistory();
+            }, {
+                once: true,
+                passive: true
+            });
+        });
+
+        window.addEventListener('popstate', function() {
+            window.history.pushState({
+                paymentLocked: true
+            }, '', window.location.href);
+        });
+
+        window.addEventListener('pageshow', function(event) {
+            if (event.persisted) {
+                window.location.reload();
             }
         });
-        if (clearBtn) {
-            clearBtn.hidden = !checked;
+
+        var copyBtn = document.getElementById('pay-copy-account');
+        var accountEl = document.getElementById('pay-bank-account');
+        var copyLabel = document.getElementById('pay-copy-label');
+
+        function copyAccountNumber() {
+            if (!accountEl) return;
+            var acct = accountEl.textContent.trim();
+
+            function showCopied() {
+                if (copyBtn) copyBtn.classList.add('is-copied');
+                if (copyLabel) copyLabel.textContent = 'Copied!';
+                setTimeout(function() {
+                    if (copyBtn) copyBtn.classList.remove('is-copied');
+                    if (copyLabel) copyLabel.textContent = 'Copy';
+                }, 1800);
+            }
+
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(acct).then(showCopied).catch(fallbackCopy);
+            } else {
+                fallbackCopy();
+            }
+
+            function fallbackCopy() {
+                var ta = document.createElement('textarea');
+                ta.value = acct;
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                try {
+                    document.execCommand('copy');
+                    showCopied();
+                } catch (e) {}
+                document.body.removeChild(ta);
+            }
         }
-    }
 
-    radios.forEach(function(r) {
-        r.addEventListener('change', syncPayPackageHighlight);
-    });
+        if (copyBtn) copyBtn.addEventListener('click', copyAccountNumber);
+        if (accountEl) accountEl.addEventListener('click', copyAccountNumber);
 
-    if (clearBtn) {
-        clearBtn.addEventListener('click', function() {
-            radios.forEach(function(r) { r.checked = false; });
-            syncPayPackageHighlight();
+        var pkgForm = document.getElementById('pay-package-form');
+        if (!pkgForm) return;
+        var clearBtn = document.getElementById('pay-pkg-clear');
+        var radios = Array.prototype.slice.call(pkgForm.querySelectorAll('input[name="user_package_id"]'));
+        var isSinglePackage = radios.length <= 1;
+
+        function syncPayPackageHighlight() {
+            var checked = radios.find(function(r) {
+                return r.checked && !r.disabled;
+            });
+            var earliest = radios.find(function(r) {
+                    return !r.disabled && r.dataset.earliest === '1';
+                }) ||
+                radios.find(function(r) {
+                    return !r.disabled;
+                });
+
+            radios.forEach(function(r) {
+                var wrap = r.closest('.pay-pkg-option');
+                if (wrap) {
+                    wrap.classList.toggle('is-auto-default', !checked && r === earliest);
+                }
+            });
+            if (clearBtn) {
+                clearBtn.hidden = isSinglePackage || !checked;
+            }
+        }
+
+        radios.forEach(function(r) {
+            r.addEventListener('change', syncPayPackageHighlight);
         });
-    }
 
-    syncPayPackageHighlight();
-})();
+        if (clearBtn && !isSinglePackage) {
+            clearBtn.addEventListener('click', function() {
+                radios.forEach(function(r) {
+                    r.checked = false;
+                });
+                syncPayPackageHighlight();
+            });
+        }
+
+        syncPayPackageHighlight();
+    })();
 </script>
 <?php require __DIR__ . '/../includes/footer.php'; ?>
 <script src="../assets/js/payment.js"></script>

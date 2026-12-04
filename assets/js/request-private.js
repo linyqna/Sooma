@@ -421,6 +421,30 @@
         };
     }
 
+    function syncCoaches() {
+        if (!classSelect || !coachSelect) return;
+        var opt = classSelect.options[classSelect.selectedIndex];
+        var catLabel = opt ? (opt.dataset.category || opt.dataset.name || '') : '';
+        var targetProg = normalizeProgram(catLabel);
+
+        Array.prototype.slice.call(coachSelect.options).forEach(function (coachOpt) {
+            if (!coachOpt.value) {
+                coachOpt.hidden = false;
+                coachOpt.disabled = false;
+                return;
+            }
+            var coachProg = normalizeProgram(coachOpt.dataset.program || 'all');
+            var isMatch = (coachProg === 'all' || !targetProg || targetProg === 'all' || coachProg === targetProg);
+            coachOpt.hidden = !isMatch;
+            coachOpt.disabled = !isMatch;
+        });
+
+        var selectedCoachOpt = coachSelect.options[coachSelect.selectedIndex];
+        if (selectedCoachOpt && selectedCoachOpt.disabled) {
+            coachSelect.value = '';
+        }
+    }
+
     if (clearPkgBtn) {
         clearPkgBtn.addEventListener('click', function () {
             form.querySelectorAll('input[name="package_id"]').forEach(function (r) {
@@ -497,6 +521,7 @@
     }
 
     function updateSummary() {
+        syncCoaches();
         var dateState = syncDateAndTimeConstraints();
         var opt = classSelect.options[classSelect.selectedIndex];
         var unitPrice = parseInt(opt.dataset.price, 10) || 0;
@@ -695,6 +720,7 @@
         payload.set('attendee_count', String(qty));
         payload.set('payment_method', paymentMethod);
         payload.set('package_id', (paymentMethod === 'package' && selectedPkgId) ? selectedPkgId : '');
+        payload.set('user_package_id', (paymentMethod === 'package' && selectedPkgId) ? selectedPkgId : '');
 
         cards.forEach(function (c, i) {
             var nInput = c.querySelector('[data-attendee-name]');

@@ -20,11 +20,10 @@ function ia_respond(bool $success, string $message, array $data = [], int $statu
     exit;
 }
 
-const IA_PHOTO_DIR       = __DIR__ . '/assets/images/';
-const IA_PHOTO_URL_BASE  = './assets/images/';
-const IA_MAX_PHOTO_BYTES = 2 * 1024 * 1024;
-const IA_ALLOWED_STATUS  = ['active-full', 'active-part', 'inactive'];
-const IA_ALLOWED_MIME    = [
+const IA_LEGACY_PHOTO_DIR = __DIR__ . '/assets/images/';
+const IA_MAX_PHOTO_BYTES  = 2 * 1024 * 1024;
+const IA_ALLOWED_STATUS   = ['active-full', 'active-part', 'inactive'];
+const IA_ALLOWED_MIME     = [
     'image/jpeg' => 'jpg',
     'image/png'  => 'png',
     'image/webp' => 'webp',
@@ -50,6 +49,15 @@ if ($sessionToken === '' || !hash_equals($sessionToken, $postedToken)) {
 }
 
 require_once __DIR__ . '/../login-regist/connection.php';
+
+function ia_ensure_photo_text_column(PDO $pdo): void
+{
+    try {
+        $pdo->exec('ALTER TABLE sooma_wellness.instructors ALTER COLUMN photo TYPE TEXT');
+    } catch (Throwable $e) {
+        // Abaikan jika kolom sudah bertipe TEXT atau tidak memiliki izin ALTER
+    }
+}
 
 function ia_clean_name(string $value): string
 {
@@ -142,7 +150,7 @@ function ia_generate_coach_code(PDO $pdo): string
     throw new RuntimeException('Unable to generate a unique coach code.');
 }
 
-function ia_validate_photo(): array
+function ia_validate_photo_as_data_uri(): array
 {
     if (!isset($_FILES['photo']) || !is_array($_FILES['photo'])) {
         return [null, null];
@@ -178,16 +186,27 @@ function ia_validate_photo(): array
         return [null, 'The uploaded file is not a valid image.'];
     }
 
-    return [['tmp' => $tmp, 'ext' => IA_ALLOWED_MIME[$mime]], null];
+    $rawBytes = @file_get_contents($tmp);
+    if ($rawBytes === false || $rawBytes === '') {
+        return [null, 'Unable to read the uploaded photo.'];
+    }
+
+    $dataUri = 'data:' . $mime . ';base64,' . base64_encode($rawBytes);
+    return [$dataUri, null];
 }
 
-function ia_delete_photo_file(string $filename): void
+function ia_cleanup_legacy_photo_file(string $storedPhoto): void
 {
-    $filename = basename($filename);
+    $storedPhoto = trim($storedPhoto);
+    if ($storedPhoto === '' || str_starts_with($storedPhoto, 'data:')) {
+        return;
+    }
+
+    $filename = basename($storedPhoto);
     if ($filename === '' || $filename === '.' || $filename === '..') {
         return;
     }
-    $path = IA_PHOTO_DIR . $filename;
+    $path = IA_LEGACY_PHOTO_DIR . $filename;
     if (is_file($path)) {
         @unlink($path);
     }
@@ -234,12 +253,14 @@ switch ($action) {
 
         $encryptedPassword = ia_encrypt_password($password);
 
-        [$photoInfo, $photoError] = ia_validate_photo();
+        [$photoDataUri, $photoError] = ia_validate_photo_as_data_uri();
         if ($photoError !== null) {
             ia_respond(false, $photoError, [], 422);
         }
 
-        $savedPhotoPath = null;
+        if ($photoDataUri !== null) {
+            ia_ensure_photo_text_column($pdo);
+        }
 
         try {
             $pdo->beginTransaction();
@@ -261,32 +282,18 @@ switch ($action) {
 
             $coachCode = ia_generate_coach_code($pdo);
 
-            $photoFilename = '';
-            if ($photoInfo !== null) {
-                if (!is_dir(IA_PHOTO_DIR) && !mkdir(IA_PHOTO_DIR, 0755, true) && !is_dir(IA_PHOTO_DIR)) {
-                    throw new RuntimeException('Unable to create the upload directory.');
-                }
-                $photoFilename = 'coach-' . bin2hex(random_bytes(8)) . '.' . $photoInfo['ext'];
-                $savedPhotoPath = IA_PHOTO_DIR . $photoFilename;
-                if (!move_uploaded_file($photoInfo['tmp'], $savedPhotoPath)) {
-                    $savedPhotoPath = null;
-                    throw new RuntimeException('Unable to save the uploaded photo.');
-                }
-                @chmod($savedPhotoPath, 0644);
-            }
-
             $userStmt = $pdo->prepare(
                 'INSERT INTO sooma_wellness.users (role_id, name, email, password, encrypted_password, phone_number)
                  VALUES (:role_id, :name, :email, :password, :encrypted_password, :phone)
                  RETURNING user_id'
             );
             $userStmt->execute([
-                ':role_id'  => (int) $roleId,
-                ':name'     => $profile['name'],
-                ':email'    => $profile['email'],
-                ':password' => password_hash($password, PASSWORD_DEFAULT),
+                ':role_id'            => (int) $roleId,
+                ':name'               => $profile['name'],
+                ':email'              => $profile['email'],
+                ':password'           => password_hash($password, PASSWORD_DEFAULT),
                 ':encrypted_password' => $encryptedPassword,
-                ':phone'    => $profile['whatsapp'],
+                ':phone'              => $profile['whatsapp'],
             ]);
             $userId = (int) $userStmt->fetchColumn();
 
@@ -305,24 +312,21 @@ switch ($action) {
                 ':color_name'     => $profile['color_name'],
                 ':color_hex'      => $profile['color_hex'],
                 ':status'         => $profile['status'],
-                ':photo'          => $photoFilename !== '' ? $photoFilename : null,
+                ':photo'          => $photoDataUri,
             ]);
             $joinedDate = (string) $instStmt->fetchColumn();
 
             $pdo->commit();
 
             ia_respond(true, 'Instructor added successfully', [
-                'id'     => $coachCode,
-                'joined' => $joinedDate,
+                'id'       => $coachCode,
+                'joined'   => $joinedDate,
                 'password' => $password,
-                'photo'  => $photoFilename !== '' ? IA_PHOTO_URL_BASE . $photoFilename : '',
+                'photo'    => $photoDataUri ?? '',
             ]);
         } catch (PDOException $e) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
-            }
-            if ($savedPhotoPath !== null && is_file($savedPhotoPath)) {
-                @unlink($savedPhotoPath);
             }
             error_log('Instructor create failed: ' . $e->getMessage());
 
@@ -336,9 +340,6 @@ switch ($action) {
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
-            }
-            if ($savedPhotoPath !== null && is_file($savedPhotoPath)) {
-                @unlink($savedPhotoPath);
             }
             error_log('Instructor create failed: ' . $e->getMessage());
             ia_respond(false, 'Failed to add the instructor. Please try again.', [], 500);
@@ -362,13 +363,14 @@ switch ($action) {
         }
         $encryptedNewPassword = $newPassword !== '' ? ia_encrypt_password($newPassword) : null;
 
-        [$photoInfo, $photoError] = ia_validate_photo();
+        [$newPhotoDataUri, $photoError] = ia_validate_photo_as_data_uri();
         if ($photoError !== null) {
             ia_respond(false, $photoError, [], 422);
         }
 
-        $savedPhotoPath   = null;
-        $newPhotoFilename = '';
+        if ($newPhotoDataUri !== null) {
+            ia_ensure_photo_text_column($pdo);
+        }
 
         try {
             $pdo->beginTransaction();
@@ -384,19 +386,6 @@ switch ($action) {
             if (ia_email_taken($pdo, $profile['email'], $userId)) {
                 $pdo->rollBack();
                 ia_respond(false, 'This email is already used by another account.', [], 409);
-            }
-
-            if ($photoInfo !== null) {
-                if (!is_dir(IA_PHOTO_DIR) && !mkdir(IA_PHOTO_DIR, 0755, true) && !is_dir(IA_PHOTO_DIR)) {
-                    throw new RuntimeException('Unable to create the upload directory.');
-                }
-                $newPhotoFilename = 'coach-' . bin2hex(random_bytes(8)) . '.' . $photoInfo['ext'];
-                $savedPhotoPath   = IA_PHOTO_DIR . $newPhotoFilename;
-                if (!move_uploaded_file($photoInfo['tmp'], $savedPhotoPath)) {
-                    $savedPhotoPath = null;
-                    throw new RuntimeException('Unable to save the uploaded photo.');
-                }
-                @chmod($savedPhotoPath, 0644);
             }
 
             $params = [
@@ -430,9 +419,9 @@ switch ($action) {
                 ':instructor_id'  => (int) $instructor['instructor_id'],
             ];
 
-            if ($newPhotoFilename !== '') {
+            if ($newPhotoDataUri !== null) {
                 $instSql .= ', photo = :photo';
-                $instParams[':photo'] = $newPhotoFilename;
+                $instParams[':photo'] = $newPhotoDataUri;
             }
 
             $instSql .= ' WHERE instructor_id = :instructor_id';
@@ -440,13 +429,13 @@ switch ($action) {
 
             $pdo->commit();
 
-            if ($newPhotoFilename !== '' && $oldPhoto !== '' && $oldPhoto !== $newPhotoFilename) {
-                ia_delete_photo_file($oldPhoto);
+            if ($newPhotoDataUri !== null && $oldPhoto !== '') {
+                ia_cleanup_legacy_photo_file($oldPhoto);
             }
 
             $responseData = [];
-            if ($newPhotoFilename !== '') {
-                $responseData['photo'] = IA_PHOTO_URL_BASE . $newPhotoFilename;
+            if ($newPhotoDataUri !== null) {
+                $responseData['photo'] = $newPhotoDataUri;
             }
             if ($newPassword !== '') {
                 $responseData['password'] = $newPassword;
@@ -457,9 +446,6 @@ switch ($action) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
             }
-            if ($savedPhotoPath !== null && is_file($savedPhotoPath)) {
-                @unlink($savedPhotoPath);
-            }
             error_log('Instructor update failed: ' . $e->getMessage());
 
             if ($e->getCode() === '23505') {
@@ -469,9 +455,6 @@ switch ($action) {
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
-            }
-            if ($savedPhotoPath !== null && is_file($savedPhotoPath)) {
-                @unlink($savedPhotoPath);
             }
             error_log('Instructor update failed: ' . $e->getMessage());
             ia_respond(false, 'Failed to update the profile. Please try again.', [], 500);
@@ -502,7 +485,7 @@ switch ($action) {
             $pdo->commit();
 
             if ($photo !== '') {
-                ia_delete_photo_file($photo);
+                ia_cleanup_legacy_photo_file($photo);
             }
 
             ia_respond(true, 'Coach deleted successfully');

@@ -118,10 +118,13 @@
 
     function setPhoto(frame, src, name) {
         const img = $('img', frame);
+        const cleanSrc = String(src || '').trim();
         frame.dataset.initial = (name || '?').trim().charAt(0).toUpperCase() || '?';
-        if (src) {
+        if (cleanSrc) {
             img.alt = `Photo of Coach ${name}`;
-            if (img.getAttribute('src') !== src) img.src = src;
+            frame.classList.remove('is-missing');
+            img.hidden = false;
+            if (img.getAttribute('src') !== cleanSrc) img.src = cleanSrc;
         } else {
             img.removeAttribute('src');
             img.alt = '';
@@ -211,11 +214,15 @@
         }
     }
 
-    [detailModal, addModal].forEach((overlay) => {
+   [detailModal, addModal].forEach((overlay) => {
         overlay.addEventListener('mousedown', (e) => { overlayPressed = e.target === overlay; });
         overlay.addEventListener('click', (e) => {
             if (overlayPressed && e.target === overlay) closeModal(overlay);
             overlayPressed = false;
+        });
+
+        $$('[data-modal-close]', overlay).forEach((btn) => {
+            btn.addEventListener('click', () => closeModal(overlay));
         });
     });
 

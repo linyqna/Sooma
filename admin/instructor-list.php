@@ -40,6 +40,27 @@ function il_initial(string $name): string
     return $first !== '' ? $first : '?';
 }
 
+function il_resolve_photo_src(?string $rawPhoto): string
+{
+    $val = trim((string) $rawPhoto);
+    if ($val === '') {
+        return '';
+    }
+    if (str_starts_with($val, 'data:')) {
+        return preg_replace('/\s+/', '', $val) ?? $val;
+    }
+    if (
+        str_starts_with($val, 'http://') ||
+        str_starts_with($val, 'https://') ||
+        str_starts_with($val, './') ||
+        str_starts_with($val, '../') ||
+        str_starts_with($val, '/')
+    ) {
+        return $val;
+    }
+    return './assets/images/' . ltrim($val, '/');
+}
+
 function il_render_options(array $options, ?string $selected = null): void
 {
     foreach ($options as $value => $label) {
@@ -55,9 +76,8 @@ function il_render_options(array $options, ?string $selected = null): void
 
 function il_render_card(array $i, string $basePath): void
 {
-    $photoFile = trim((string) ($i['photo'] ?? ''));
-    $photoUrl  = $photoFile !== '' ? './assets/images/' . ltrim($photoFile, '/') : '';
-    $name      = (string) ($i['name'] ?? '');
+    $photoUrl = il_resolve_photo_src($i['photo'] ?? '');
+    $name     = (string) ($i['name'] ?? '');
     ?>
     <li class="instructor-list__item">
         <button type="button" class="instructor-card" aria-haspopup="dialog"
@@ -204,6 +224,8 @@ require_once __DIR__ . '/../includes/header.php';
 
 <div class="dash-modal-overlay" id="detailModal" aria-hidden="true">
     <section class="instructor-modal instructor-modal--detail" role="dialog" aria-modal="true" aria-labelledby="detailName" tabindex="-1">
+        <button type="button" class="dash-modal__close instructor-modal__close" data-modal-close aria-label="Close modal">&times;</button>
+
         <figure class="instructor-photo instructor-modal__photo" id="detailPhoto" data-photo-frame data-initial="?">
             <img alt="" draggable="false">
             <label class="detail-photo__trigger" for="detailPhotoInput" aria-label="Upload or change instructor photo">
@@ -326,6 +348,8 @@ require_once __DIR__ . '/../includes/header.php';
 
 <div class="dash-modal-overlay" id="addModal" aria-hidden="true">
     <section class="instructor-modal instructor-modal--add" role="dialog" aria-modal="true" aria-labelledby="addTitle" tabindex="-1">
+        <button type="button" class="dash-modal__close instructor-modal__close" data-modal-close aria-label="Close modal">&times;</button>
+
         <form class="instructor-add-layout" id="addForm" method="post" enctype="multipart/form-data">
             <div class="instructor-add-layout__left">
                 <h2 class="instructor-add-title" id="addTitle">Add Instructor</h2>
@@ -422,7 +446,15 @@ require_once __DIR__ . '/../includes/header.php';
 <?= json_encode($pageData, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>
 </script>
 <script src="./assets/js/instructor-list.js"></script>
-</body>
-</html>
+<script>
+document.querySelectorAll('[data-modal-close]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+        const overlay = btn.closest('.dash-modal-overlay');
+        if (overlay) {
+            overlay.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        }
+    });
+});
+</script>
 
 <?php require_once __DIR__ . '/../includes/footer.php'; ?>

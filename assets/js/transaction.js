@@ -12,15 +12,78 @@
         console.warn('[transaction.js] Data transaksi tidak valid:', err);
     }
 
-    var modal     = overlay.querySelector('.modal');
-    var body      = overlay.querySelector('.modal-body');
-    var closeBtn  = overlay.querySelector('.modal__close');
-    var attendees = overlay.querySelector('[data-list="attendees"]');
-    var openBtns  = document.querySelectorAll('.btn-show-details');
+    var modal        = overlay.querySelector('.modal');
+    var body         = overlay.querySelector('.modal-body');
+    var closeBtn     = overlay.querySelector('.modal__close');
+    var attendees    = overlay.querySelector('[data-list="attendees"]');
+    var adminNoteRow = document.getElementById('modalAdminNoteRow');
+    var openBtns     = document.querySelectorAll('.js-show-details[data-id]');
 
-    var USER_ICON = 'assets/icons/modal-user.svg';
+    var USER_ICON = '../assets/icons/modal-user.svg';
     var lastFocus = null;
     var pressedOnBackdrop = false;
+
+    function formatCountdown(seconds) {
+        var s = Math.max(0, Math.floor(seconds));
+        var h = Math.floor(s / 3600);
+        var m = Math.floor((s % 3600) / 60);
+        var sec = s % 60;
+        var pad = function (n) { return n < 10 ? '0' + n : String(n); };
+        return h > 0 ? pad(h) + ':' + pad(m) + ':' + pad(sec) : pad(m) + ':' + pad(sec);
+    }
+
+    function initCountdowns() {
+        var nodes = document.querySelectorAll('.js-txn-countdown[data-remaining]');
+        if (!nodes.length) return;
+
+        var startTime = Date.now();
+        var items = Array.prototype.slice.call(nodes).map(function (el) {
+            var card = el.closest('.txn-card');
+            return {
+                el: el,
+                timeEl: el.querySelector('.js-txn-countdown-time'),
+                initialSec: parseInt(el.getAttribute('data-remaining'), 10) || 0,
+                card: card,
+                statusEl: card ? card.querySelector('.js-txn-status-label') : null,
+                paidBtn: card ? card.querySelector('.js-paid-now-btn') : null,
+                expiredHandled: false
+            };
+        });
+
+        function tick() {
+            var elapsed = Math.floor((Date.now() - startTime) / 1000);
+            var hasActive = false;
+
+            items.forEach(function (item) {
+                var left = Math.max(0, item.initialSec - elapsed);
+                if (item.timeEl) {
+                    item.timeEl.textContent = formatCountdown(left);
+                }
+
+                if (left <= 0 && !item.expiredHandled) {
+                    item.expiredHandled = true;
+                    if (item.statusEl) {
+                        item.statusEl.textContent = 'Expired';
+                    }
+                    if (item.paidBtn) {
+                        item.paidBtn.remove();
+                    }
+                    item.el.innerHTML = '<span>Payment Expired</span>';
+                } else if (left > 0) {
+                    hasActive = true;
+                }
+            });
+
+            if (!hasActive) {
+                clearInterval(timer);
+            }
+        }
+
+        tick();
+        var timer = setInterval(tick, 1000);
+    }
+
+    initCountdowns();
 
     function fill(item) {
         overlay.querySelectorAll('[data-field]').forEach(function (el) {
@@ -35,35 +98,42 @@
             }
         });
 
-        attendees.textContent = '';
-        (item.attendees || []).forEach(function (person) {
-            var row  = document.createElement('div');
-            row.className = 'attendee-row';
+        if (adminNoteRow) {
+            var note = String(item.admin_note || '').trim();
+            adminNoteRow.hidden = (note === '' || note === '-');
+        }
 
-            var icon = document.createElement('img');
-            icon.src = USER_ICON;
-            icon.alt = '';
-            icon.width = 14;
-            icon.height = 14;
+        if (attendees) {
+            attendees.textContent = '';
+            (item.attendees || []).forEach(function (person) {
+                var row  = document.createElement('div');
+                row.className = 'attendee-row';
 
-            var name = document.createElement('p');
-            name.textContent = person.name + ' ';
+                var icon = document.createElement('img');
+                icon.src = USER_ICON;
+                icon.alt = '';
+                icon.width = 14;
+                icon.height = 14;
 
-            if (person.is_you) {
-                var you = document.createElement('span');
-                you.className = 'attendee-row__you';
-                you.textContent = '(You)';
-                name.appendChild(you);
-            }
+                var name = document.createElement('p');
+                name.textContent = person.name + ' ';
 
-            row.appendChild(icon);
-            row.appendChild(name);
-            attendees.appendChild(row);
-        });
+                if (person.is_you) {
+                    var you = document.createElement('span');
+                    you.className = 'attendee-row__you';
+                    you.textContent = '(You)';
+                    name.appendChild(you);
+                }
+
+                row.appendChild(icon);
+                row.appendChild(name);
+                attendees.appendChild(row);
+            });
+        }
     }
 
     function openModal(id, trigger) {
-        var item = data[id];
+        var item = data[String(id)];
         if (!item) {
             console.warn('[transaction.js] Transaksi tidak ditemukan:', id);
             return;
@@ -78,8 +148,8 @@
 
         overlay.classList.add('is-open');
         overlay.setAttribute('aria-hidden', 'false');
-        body.scrollTop = 0;
-        closeBtn.focus({ preventScroll: true });
+        if (body) body.scrollTop = 0;
+        if (closeBtn) closeBtn.focus({ preventScroll: true });
     }
 
     function closeModal() {
@@ -101,7 +171,9 @@
         });
     });
 
-    closeBtn.addEventListener('click', closeModal);
+    if (closeBtn) {
+        closeBtn.addEventListener('click', closeModal);
+    }
 
     overlay.addEventListener('mousedown', function (e) {
         pressedOnBackdrop = (e.target === overlay);

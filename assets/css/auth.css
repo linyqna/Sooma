@@ -295,7 +295,8 @@ body {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 9px;
+    gap: 11px;
+    text-decoration: none;
     color: #f7f7f7;
     background: #3d302b;
     font-size: 12px;
@@ -307,13 +308,9 @@ body {
     background: #2c221e;
 }
 
-.google-mark {
-    font-family: Arial, sans-serif;
-    font-size: 21px;
-    line-height: 1;
-    font-weight: 800;
-    color: #4285f4;
-    text-shadow: 1px 0 #34a853, -1px 0 #ea4335;
+.google-icon {
+    flex-shrink: 0;
+    display: block;
 }
 
 .switch-copy {
@@ -595,4 +592,41 @@ body {
 
 .change-email-copy a:hover {
     text-decoration: underline;
+}
+
+.field.has-error input {
+    border-color: #dc2626;
+    background-color: #fffafa;
+}
+
+.field.has-error input:focus {
+    border-color: #dc2626;
+    box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.16);
+}
+
+.field.has-valid input {
+    border-color: var(--sage-dark);
+}
+
+.field-feedback {
+    margin: 2px 0 0;
+    font-size: 12.5px;
+    line-height: 1.4;
+    font-weight: 500;
+}
+
+.field-feedback.is-error {
+    color: #b91c1c;
+}
+
+.field-feedback.is-valid {
+    color: #3f523d;
+}
+
+.field-feedback.is-checking {
+    color: var(--muted);
+}
+
+.terms-feedback {
+    margin: -18px 0 20px;
 }

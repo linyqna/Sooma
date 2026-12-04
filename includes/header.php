@@ -147,9 +147,6 @@ $isAuthPage = (strpos($_SERVER['REQUEST_URI'], 'login') !== false || strpos($_SE
 
             <?php if ($headerType !== 'instructor'): ?>
                 <input class="site-header__toggle" type="checkbox" id="nav-toggle" aria-label="Toggle menu">
-                <label class="site-header__burger" for="nav-toggle" aria-hidden="true">
-                    <span></span><span></span><span></span>
-                </label>
             <?php endif; ?>
 
             <?php if ($headerType === 'admin'): ?>
@@ -212,6 +209,12 @@ $isAuthPage = (strpos($_SERVER['REQUEST_URI'], 'login') !== false || strpos($_SE
                     </a>
                 <?php else: ?>
                     <a class="site-header__login-btn" href="../login-regist/auth/login.php">Sign In</a>
+                <?php endif; ?>
+
+                <?php if ($headerType !== 'instructor'): ?>
+                    <label class="site-header__burger" for="nav-toggle" aria-hidden="true">
+                        <span></span><span></span><span></span>
+                    </label>
                 <?php endif; ?>
             </div>
         </header>

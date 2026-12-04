@@ -92,27 +92,27 @@ $pageTitle = 'Sooma Wellness';
 
             <div class="coach-list">
                 <article class="coach">
-                    <img src="../assets/images/coach-alifa.jpg" alt="Coach Alifa">
+                    <img src="../assets/images/coach-alifa.png" alt="Coach Alifa">
                     <span>Coach Alifa</span>
                 </article>
 
                 <article class="coach">
-                    <img src="../assets/images/coach-bintari.jpg" alt="Coach Bintari">
+                    <img src="../assets/images/coach-bintari.png" alt="Coach Bintari">
                     <span>Coach Bintari</span>
                 </article>
 
                 <article class="coach">
-                    <img src="../assets/images/coach-bunga.jpg" alt="Coach Bunga">
+                    <img src="../assets/images/coach-bunga.png" alt="Coach Bunga">
                     <span>Coach Bunga</span>
                 </article>
 
                 <article class="coach">
-                    <img src="../assets/images/coach-grace.jpg" alt="Coach Grace">
+                    <img src="../assets/images/coach-grace.png" alt="Coach Grace">
                     <span>Coach Grace</span>
                 </article>
 
                 <article class="coach">
-                    <img src="../assets/images/coach-ulung.jpg" alt="Coach Ulung">
+                    <img src="../assets/images/coach-ulung.png" alt="Coach Ulung">
                     <span>Coach Ulung</span>
                 </article>
             </div>
@@ -127,35 +127,6 @@ $pageTitle = 'Sooma Wellness';
             </h2>
 
             <div class="offer-list">
-
-                <article class="offer-card">
-                    <img src="../assets/images/promo-summer.jpg" alt="Summer Day Out offer artwork">
-
-                    <div class="offer-details">
-                        <h3>Summer Day Out</h3>
-                        <p class="offer-date">June - August 2026</p>
-
-                        <p>
-                            Make your Pilates sessions even more memorable with your
-                            closest friends. With the Summer Day Out package, you
-                            and three friends can enjoy a full session led by a
-                            professional instructor in a comfortable, private studio.
-                        </p>
-
-                        <strong class="price">
-                            <img src="../assets/images/pricetag.svg" alt="">
-                            Only 400.000 / 4 Person
-                        </strong>
-
-                        <button type="button"
-                            class="button button-sage js-open-offer"
-                            data-code="SUMMER400"
-                            data-title="Summer Day Out"
-                            data-detail="Only Rp400.000 / 4 Person">
-                            Claim Offer Now
-                        </button>
-                    </div>
-                </article>
 
                 <article class="offer-card">
                     <img src="../assets/images/promo-gen-z.jpg" alt="Calling All Gen Z offer artwork">
@@ -187,7 +158,7 @@ $pageTitle = 'Sooma Wellness';
                 </article>
 
                 <article class="offer-card">
-                    <img src="../assets/images/promo-happy-hour.jpg" alt="Happy Hour Promo offer artwork">
+                    <img src="../assets/images/promo-happy-hour.png" alt="Happy Hour Promo offer artwork">
 
                     <div class="offer-details">
                         <h3>Happy Hour Promo</h3>
@@ -275,13 +246,17 @@ $pageTitle = 'Sooma Wellness';
         </section>
 
         <section class="studio-gallery" id="timetable" aria-label="Sooma studio gallery">
-            <button class="gallery-arrow gallery-prev" aria-label="Previous image">‹</button>
+            <button type="button" class="gallery-arrow gallery-prev" aria-label="Previous image">
+                <img src="../assets/images/arrow-kiri.png" alt="" aria-hidden="true">
+            </button>
 
             <img class="gallery-side gallery-left" src="../assets/images/gallery-left.png" alt="Pilates equipment">
             <img class="gallery-main" src="../assets/images/gallery-main.png" alt="Sooma Pilates studio">
             <img class="gallery-side gallery-right" src="../assets/images/gallery-right.png" alt="Yoga studio">
 
-            <button class="gallery-arrow gallery-next" aria-label="Next image">›</button>
+            <button type="button" class="gallery-arrow gallery-next" aria-label="Next image">
+                <img src="../assets/images/arrow-kanan.png" alt="" aria-hidden="true">
+            </button>
         </section>
 
         <section class="contact section-wrap" id="contact">

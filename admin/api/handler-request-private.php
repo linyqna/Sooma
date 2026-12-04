@@ -53,7 +53,6 @@ try {
     $pdo->exec('set search_path to sooma_wellness, public');
     $pdo->beginTransaction();
 
-    // Kunci baris request agar tidak diproses ganda secara bersamaan
     $stReq = $pdo->prepare("
         select rc.*,
                mc.class_name,
@@ -166,34 +165,35 @@ try {
 
         $assignedCoach = $coachRow;
     } else {
-        // 1B. Any Available Coach:
-        // - Sesuai spesialisasi / riwayat kelas
-        // - Tidak bentrok pada tanggal & jam request
-        // - Prioritas 1: belum punya class private (private_count = 0)
-        // - Prioritas 2: jika semua sudah punya class private, jadwal paling sedikit pada minggu itu
-        $normClass = trim((string) preg_replace('/^(private|regular)\s+/i', '', (string) $req['class_name']));
-        $parts     = preg_split('/\s+/', $normClass) ?: [];
-        $coreWord  = end($parts) ?: $normClass; // mis. "Pilates" atau "Yoga"
+        $normClass = strtolower(trim((string) preg_replace('/^(private|regular)\s+/i', '', (string) $req['class_name'])));
+        $isYoga    = str_contains($normClass, 'yoga');
+        $isPilates = str_contains($normClass, 'pilates') || str_contains($normClass, 'reformer');
 
         $stAutoCoach = $pdo->prepare("
             with candidate_coaches as (
                 select i.instructor_id,
                        u.name as coach_name,
                        case
-                           when lower(coalesce(i.specialization, '') || ' ' || coalesce(i.title, '')) like '%' || lower(:norm_class) || '%'
-                             or lower(coalesce(i.specialization, '') || ' ' || coalesce(i.title, '')) like '%' || lower(:core_word) || '%'
-                             or exists (
-                                 select 1
-                                   from sooma_wellness.class_schedules cs_hist
-                                   join sooma_wellness.master_classes mc_hist on mc_hist.class_id = cs_hist.class_id
-                                  where cs_hist.instructor_id = i.instructor_id
-                                    and (
-                                        cs_hist.class_id = :cid
-                                        or lower(mc_hist.class_name) like '%' || lower(:norm_class) || '%'
-                                        or lower(mc_hist.class_name) like '%' || lower(:core_word) || '%'
-                                    )
-                             )
-                           then 0
+                           when (:is_pilates = true and (
+                               lower(coalesce(i.specialization, '') || ' ' || coalesce(i.title, '')) ~ '(pilates|reformer)'
+                               or exists (
+                                   select 1
+                                     from sooma_wellness.class_schedules cs_hist
+                                     join sooma_wellness.master_classes mc_hist on mc_hist.class_id = cs_hist.class_id
+                                    where cs_hist.instructor_id = i.instructor_id
+                                      and lower(mc_hist.class_name) ~ '(pilates|reformer)'
+                               )
+                           )) then 0
+                           when (:is_yoga = true and (
+                               lower(coalesce(i.specialization, '') || ' ' || coalesce(i.title, '')) like '%yoga%'
+                               or exists (
+                                   select 1
+                                     from sooma_wellness.class_schedules cs_hist
+                                     join sooma_wellness.master_classes mc_hist on mc_hist.class_id = cs_hist.class_id
+                                    where cs_hist.instructor_id = i.instructor_id
+                                      and lower(mc_hist.class_name) like '%yoga%'
+                               )
+                           )) then 0
                            else 1
                        end as class_mismatch,
                        (
@@ -227,9 +227,7 @@ try {
                    weekly_schedule_count
               from candidate_coaches
              where class_mismatch = 0
-                or not exists (select 1 from candidate_coaches where class_mismatch = 0)
              order by
-                   class_mismatch asc,
                    case when private_count = 0 then 0 else 1 end asc,
                    weekly_schedule_count asc,
                    private_count asc,
@@ -237,9 +235,8 @@ try {
              limit 1
         ");
         $stAutoCoach->execute([
-            ':norm_class' => $normClass,
-            ':core_word'  => $coreWord,
-            ':cid'        => (int) $req['class_id'],
+            ':is_pilates' => $isPilates ? 'true' : 'false',
+            ':is_yoga'    => $isYoga ? 'true' : 'false',
             ':sdate'      => $prefDate,
             ':stime'      => $startTime,
             ':etime'      => $endTime,
@@ -259,8 +256,6 @@ try {
     $assignedCoachName    = (string) $assignedCoach['coach_name'];
     $attendeeCount        = max(1, (int) ($req['attendee_count'] ?? 1));
 
-    // 2. Masukkan otomatis ke class_schedules dengan class_type = 'Private'
-    //    (Muncul di Schedule & Class, tidak bocor ke Timetable publik)
     $stInsSched = $pdo->prepare("
         insert into sooma_wellness.class_schedules (
             class_id,
@@ -365,7 +360,7 @@ try {
             ':attendee_name' => (string) ($att['name'] ?? $req['customer_name']),
             ':phone'         => (string) ($att['phone'] ?? ''),
             ':email'         => (string) ($att['email'] ?? ''),
-            ':medical_notes' => trim((string) ($att['medical'] ?? '')) !== '' ? trim((string) ($att['medical']) ) : null,
+            ':medical_notes' => trim((string) ($att['medical'] ?? '')) !== '' ? trim((string) ($att['medical'])) : null,
             ':not_pregnant'  => !empty($att['not_pregnant']) ? 'true' : 'false',
         ]);
     }

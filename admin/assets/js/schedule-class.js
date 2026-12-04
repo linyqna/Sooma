@@ -113,6 +113,12 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    function parseScheduleDateTime(dateString, timeString) {
+        const [year, month, day] = dateString.split('-').map(Number);
+        const [h, m] = timeString.split(':').map(Number);
+        return new Date(year, month - 1, day, h, m || 0, 0);
+    }
+
     function timeToHoursFloat(timeStr) {
         const [h, m] = timeStr.split(':').map(Number);
         return h + (m || 0) / 60;
@@ -155,6 +161,10 @@ document.addEventListener('DOMContentLoaded', () => {
     function renderCalendar() {
         renderTimeLabels();
 
+        const nowWib = new Date();
+        const todayMidnight = new Date(nowWib);
+        todayMidnight.setHours(0, 0, 0, 0);
+
         const weekDates = getWeekDates(currentDate);
         const weekDateStrings = weekDates.map(formatDateForStorage);
 
@@ -171,7 +181,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (calendarDays) {
             calendarDays.innerHTML = weekDates.map(date => {
-                const isToday = date.getTime() === today.getTime();
+                const isToday = date.getTime() === todayMidnight.getTime();
                 const formattedDay = date.toLocaleDateString('en-GB', {
                     weekday: 'long',
                     day: 'numeric'
@@ -184,42 +194,66 @@ document.addEventListener('DOMContentLoaded', () => {
         const gridCellsHtml = hours.map(hour =>
             weekDates.map(date => {
                 const dateStr = formatDateForStorage(date);
-                const isPast = date < today;
+                const [cellH, cellM] = hour.split(':').map(Number);
+                const cellStart = new Date(
+                    date.getFullYear(),
+                    date.getMonth(),
+                    date.getDate(),
+                    cellH,
+                    cellM || 0,
+                    0
+                );
+                const hoursDiff = (cellStart.getTime() - nowWib.getTime()) / (1000 * 60 * 60);
+                // Tandai is-past jika sudah lewat atau kurang dari 24 jam ke depan
+                const isUnavailableSlot = hoursDiff <= 24;
 
                 return `
                     <div
-                        class="calendar-cell ${isPast ? 'is-past' : ''}"
+                        class="calendar-cell ${isUnavailableSlot ? 'is-past' : ''}"
                         data-date="${dateStr}"
                         data-time="${hour}"
-                        tabindex="0"
+                        data-unavailable="${isUnavailableSlot ? '1' : '0'}"
+                        tabindex="${isUnavailableSlot ? '-1' : '0'}"
                         role="button"
+                        aria-disabled="${isUnavailableSlot ? 'true' : 'false'}"
                         aria-label="Add schedule on ${dateStr} at ${hour}">
                     </div>
                 `;
             }).join('')
         ).join('');
 
+        const maxGridEndHour = endHour + 1; // 20:00 (batas bawah baris 19:00)
+
         const eventsHtml = schedules
             .filter(item => weekDateStrings.includes(item.date))
             .map(item => {
                 const colIndex = weekDateStrings.indexOf(item.date);
-                const startFloat = timeToHoursFloat(item.startTime);
-                const endFloat = timeToHoursFloat(item.endTime);
+                const rawStart = timeToHoursFloat(item.startTime);
+                const rawEnd = timeToHoursFloat(item.endTime);
 
-                const startOffset = Math.max(0, startFloat - startHour);
-                const duration = Math.max(0.5, endFloat - startFloat);
+                const clampedStart = Math.max(startHour, Math.min(rawStart, maxGridEndHour - 0.5));
+                const clampedEnd = Math.max(clampedStart + 0.5, Math.min(rawEnd, maxGridEndHour));
+
+                const startOffset = clampedStart - startHour;
+                const duration = clampedEnd - clampedStart;
+
                 const instructorKey = String(item.instructor || '').trim().replace(/^coach\s+/i, '');
                 const bgColor = coachColors[instructorKey] || coachColors[item.instructor] || '#A3B2A1';
-                const isPrivate = String(item.classType || '').toLowerCase() === 'private';
+                const isPrivate = String(item.classType || '').toLowerCase().includes('private');
+                const isPastDue = isPrivate && Boolean(item.isPastDue || Number(item.pastDueCount || 0) > 0);
+
+                const statusText = isPastDue
+                    ? 'Paid Past Due'
+                    : `${item.bookedCount}/${item.memberSlot} Participants`;
 
                 return `
                     <div
-                        class="schedule-event${isPrivate ? ' is-private' : ''}"
+                        class="schedule-event${isPrivate ? ' is-private' : ''}${isPastDue ? ' is-past-due' : ''}"
                         data-schedule-id="${item.scheduleId}"
                         style="--col: ${colIndex}; --start: ${startOffset}; --len: ${duration}; --coach-color: ${bgColor};"
-                        title="${item.className}${isPrivate ? ' (Private)' : ''} - Coach ${item.instructor} (${item.startTime} - ${item.endTime})">
+                        title="${item.className}${isPrivate ? ' (Private)' : ''} - Coach ${item.instructor} (${item.startTime} - ${item.endTime}) • ${statusText}">
                         <div class="event-title">${item.className}${isPrivate ? ' &bull; Private' : ''}</div>
-                        <small>${item.bookedCount}/${item.memberSlot} Participants</small>
+                        <small>${statusText}</small>
                     </div>
                 `;
             }).join('');
@@ -265,6 +299,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function openEditModal(scheduleItem) {
         if (!modal || !scheduleForm || !scheduleItem) return;
+
+        const nowWib = new Date();
+        const startDt = parseScheduleDateTime(scheduleItem.date, scheduleItem.startTime);
+        if (startDt <= nowWib) {
+            showToast('Past or ongoing schedules cannot be edited.');
+            return;
+        }
 
         isEditMode = true;
         selectedDate = scheduleItem.date;
@@ -378,6 +419,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const cell = event.target.closest('.calendar-cell');
         if (!cell) return;
+
+        if (cell.dataset.unavailable === '1') {
+            showToast('Schedules must be added at least 24 hours before class start time.');
+            return;
+        }
+
         openAddModal(cell.dataset.date, cell.dataset.time);
     });
 
@@ -387,6 +434,11 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!cell) return;
 
         event.preventDefault();
+        if (cell.dataset.unavailable === '1') {
+            showToast('Schedules must be added at least 24 hours before class start time.');
+            return;
+        }
+
         openAddModal(cell.dataset.date, cell.dataset.time);
     });
 
