@@ -23,9 +23,8 @@
     function renderSuccessView(data, shouldScroll) {
         if (!data || !successView) return;
 
-        var codeText = data.booking_code
-            ? '#' + String(data.booking_code).replace(/^#/, '')
-            : 'REQ-0000';
+        var rawCode = String(data.booking_code || '').replace(/^#/, '').trim();
+        var codeText = rawCode ? '#' + rawCode : '-';
 
         var codeEl = document.getElementById('rp-res-code');
         if (codeEl) codeEl.textContent = codeText;
@@ -41,9 +40,9 @@
         document.getElementById('rp-res-time').textContent = data.time_readable || '-';
         document.getElementById('rp-res-coach').textContent = data.coach || 'Any Available Coach';
         document.getElementById('rp-res-level').textContent = data.level || 'Beginner';
-        document.getElementById('rp-res-badge').innerHTML = escapeHtml(data.people_text || '1 Person') + ' &bull; Private';
+        document.getElementById('rp-res-badge').innerHTML = escapeHtml(data.people_text || '1 Person') + ' &bull; ' + escapeHtml(data.session_scope || 'Private');
 
-        var bookingCodeLine = data.booking_code
+        var bookingCodeLine = rawCode
             ? '&bull; Request ID: <strong>' + escapeHtml(codeText) + '</strong><br>'
             : '';
 
@@ -82,7 +81,6 @@
                 renderSuccessView(JSON.parse(raw), false);
             }
         } catch (err) {
-            // Abaikan error storage
         }
     }
 
@@ -138,6 +136,7 @@
     var coachSelect = document.getElementById('rp-coach');
     var levelSelect = document.getElementById('rp-level');
     var packagesBox = document.getElementById('rp-packages');
+    var packagesTitle = document.getElementById('rp-packages-title');
     var packagesHint = document.getElementById('rp-packages-hint');
     var clearPkgBtn = document.getElementById('rp-clear-package');
     var pkgError = document.getElementById('rp-package-error');
@@ -268,7 +267,13 @@
     function normalizeClassType(raw) {
         var v = String(raw || '').toLowerCase().trim();
         if (!v) return '';
-        if (v.indexOf('private group') > -1 || v.indexOf('private_group') > -1 || v.indexOf('private-group') > -1) {
+        if (
+            v.indexOf('private group') > -1 ||
+            v.indexOf('private_group') > -1 ||
+            v.indexOf('private-group') > -1 ||
+            v.indexOf('semi private') > -1 ||
+            v.indexOf('semi-private') > -1
+        ) {
             return 'private_group';
         }
         if (v.indexOf('private') > -1) return 'private';
@@ -279,10 +284,6 @@
 
     function attendeeCount() {
         return attendeeList ? attendeeList.querySelectorAll('[data-attendee]').length : 1;
-    }
-
-    function resolveTargetClassType(qty) {
-        return qty > 1 ? 'private_group' : 'private';
     }
 
     function getSelectedPaymentMethod() {
@@ -317,11 +318,19 @@
         var catLabel = opt ? (opt.dataset.category || opt.dataset.name || '') : '';
         var targetProg = normalizeProgram(catLabel);
         var qty = attendeeCount();
-        var targetType = resolveTargetClassType(qty);
-        var typeDisplayLabel = targetType === 'private_group' ? 'Private Group' : 'Private';
+        var isGroupTier = qty > 1;
+        var typeDisplayLabel = isGroupTier ? 'Group' : 'Private';
         var fullTargetLabel = (typeDisplayLabel + ' ' + catLabel).trim();
 
+        if (packagesTitle) {
+            packagesTitle.textContent = isGroupTier ? 'My Group Packages' : 'My Private Packages';
+        }
+
         var radios = Array.prototype.slice.call(form.querySelectorAll('input[name="package_id"]'));
+        var emptyBox = document.getElementById('rp-packages-empty');
+        var emptyTitle = document.getElementById('rp-packages-empty-title');
+        var emptyDesc = document.getElementById('rp-packages-empty-desc');
+
         var checkedRadio = null;
         var compatibleRadios = [];
         var firstCompat = null;
@@ -329,10 +338,12 @@
 
         radios.forEach(function (r) {
             var pkgProg = normalizeProgram(r.dataset.program || r.dataset.pkgLabel || '');
-            var pkgType = normalizeClassType(r.dataset.classType || r.dataset.pkgLabel || '') || 'group';
+            var pkgType = normalizeClassType(r.dataset.pkgLabel || '') || normalizeClassType(r.dataset.classType || '') || 'group';
 
             var progCompat = (pkgProg === 'all' || !targetProg || targetProg === 'all' || pkgProg === targetProg);
-            var typeCompat = (pkgType === 'all' || pkgType === targetType);
+            var typeCompat = (pkgType === 'all') || (isGroupTier
+                ? (pkgType === 'private_group' || pkgType === 'group')
+                : (pkgType === 'private'));
             var compat = progCompat && typeCompat;
             var rem = parseInt(r.dataset.remaining, 10) || 0;
 
@@ -340,13 +351,9 @@
 
             var wrap = r.closest('.bd-package');
             if (wrap) {
-                wrap.classList.toggle('is-incompatible', !compat);
+                wrap.hidden = !compat;
                 wrap.classList.remove('is-auto-default');
-                var lockEl = wrap.querySelector('.bd-package__lock');
-                if (lockEl) {
-                    lockEl.textContent = 'Not applicable for ' + fullTargetLabel;
-                    lockEl.hidden = compat;
-                }
+
                 var tagEl = wrap.querySelector('[data-earliest-tag]');
                 if (tagEl) {
                     tagEl.hidden = true;
@@ -368,7 +375,9 @@
             }
         });
 
+        var hasCompatible = compatibleRadios.length > 0;
         var hasMultipleSamePackages = compatibleRadios.length > 1;
+
         if (hasMultipleSamePackages && compatibleRadios[0]) {
             var firstWrap = compatibleRadios[0].closest('.bd-package');
             var firstTag = firstWrap ? firstWrap.querySelector('[data-earliest-tag]') : null;
@@ -378,9 +387,22 @@
         }
 
         if (packagesHint) {
+            packagesHint.hidden = !hasCompatible;
             packagesHint.textContent = hasMultipleSamePackages
                 ? 'Select the package you want to use, or leave unselected to automatically use your earliest purchased package.'
                 : 'Select the package you want or leave unselected to automatically use your package.';
+        }
+
+        if (emptyBox) {
+            emptyBox.hidden = hasCompatible;
+            if (!hasCompatible) {
+                if (emptyTitle) {
+                    emptyTitle.textContent = 'No ' + fullTargetLabel + ' package available';
+                }
+                if (emptyDesc) {
+                    emptyDesc.textContent = 'Purchase a ' + fullTargetLabel + ' package to use sessions for this request';
+                }
+            }
         }
 
         var effectiveRadio = checkedRadio || firstEnoughCompat || firstCompat;
@@ -401,12 +423,12 @@
 
         var errorMsg = '';
         if (isPkg) {
-            if (!radios.length || !effectiveRadio) {
+            if (!hasCompatible || !effectiveRadio) {
                 errorMsg = 'No compatible active package available for ' + fullTargetLabel + '.';
             } else {
                 var remSessions = parseInt(effectiveRadio.dataset.remaining, 10) || 0;
                 if (remSessions < qty) {
-                    errorMsg = 'Your package does not have enough remaining sessions.';
+                    errorMsg = 'Your package does not have enough remaining sessions (' + remSessions + ' left, need ' + qty + ').';
                 }
             }
         }
@@ -640,7 +662,11 @@
             errBox = document.createElement('p');
             errBox.id = 'rp-submit-error';
             errBox.className = 'rp-submit-error';
-            submitBtn.parentNode.insertBefore(errBox, submitBtn);
+            errBox.style.width = '100%';
+            errBox.style.margin = '0 0 14px';
+            errBox.style.boxSizing = 'border-box';
+            var actionsBox = submitBtn.closest('.bd-actions') || submitBtn.parentNode;
+            actionsBox.parentNode.insertBefore(errBox, actionsBox);
         }
         errBox.textContent = message;
         errBox.hidden = false;
@@ -705,10 +731,11 @@
         var coachText = coachSelect.value || 'Any Available Coach';
         var levelText = levelSelect ? levelSelect.value : opt.dataset.level;
         var peopleText = qty + (qty === 1 ? ' Person' : ' People');
+        var sessionScope = qty > 1 ? 'Private Group' : 'Private';
 
         var names = [];
         var payload = new FormData(form);
-        payload.set('class_type', qty > 1 ? 'Private Group' : 'Private');
+        payload.set('class_type', sessionScope);
         payload.set('class_id', opt.dataset.classId || opt.value || '');
         payload.set('class_name', opt.dataset.name || '');
         payload.set('category', opt.dataset.category || '');
@@ -742,9 +769,9 @@
         var leadPhoneInput = cards[0] ? cards[0].querySelector('input[type="tel"]') : null;
         var leadPhone = leadPhoneInput ? leadPhoneInput.value.trim() : '-';
 
-        var originalBtnText = submitBtn.textContent;
+        var originalBtnHtml = submitBtn.innerHTML;
         submitBtn.disabled = true;
-        submitBtn.textContent = 'Submitting...';
+        submitBtn.innerHTML = '<span>Submitting...</span>';
 
         fetch(submitEndpoint, {
             method: 'POST',
@@ -761,7 +788,7 @@
             })
             .then(function (res) {
                 submitBtn.disabled = false;
-                submitBtn.textContent = originalBtnText;
+                submitBtn.innerHTML = originalBtnHtml;
 
                 if (!res || res.success === false) {
                     showFormError((res && res.message) || 'Failed to submit private class request. Please try again.');
@@ -778,6 +805,7 @@
                     coach: coachText,
                     level: levelText,
                     people_text: peopleText,
+                    session_scope: sessionScope,
                     participants: names.join(', '),
                     lead_phone: leadPhone
                 };
@@ -785,7 +813,6 @@
                 try {
                     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(summaryData));
                 } catch (err) {
-                    // Abaikan error storage
                 }
 
                 var url = new URL(window.location.href);
@@ -796,7 +823,7 @@
             })
             .catch(function (err) {
                 submitBtn.disabled = false;
-                submitBtn.textContent = originalBtnText;
+                submitBtn.innerHTML = originalBtnHtml;
                 showFormError(err && err.message ? err.message : 'Network error. Please try again.');
             });
     });
@@ -808,7 +835,6 @@
             try {
                 sessionStorage.removeItem(STORAGE_KEY);
             } catch (err) {
-                // Abaikan error storage
             }
 
             var url = new URL(window.location.href);

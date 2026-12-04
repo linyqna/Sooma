@@ -165,6 +165,17 @@ function bd_package_program_key(array $pkg): string
 
 function bd_package_type_key(array $pkg): string
 {
+    $nameCombined = trim(implode(' ', array_filter([
+        (string) ($pkg['name'] ?? ''),
+        (string) ($pkg['package_name'] ?? ''),
+        (string) ($pkg['type'] ?? ''),
+    ])));
+
+    $normName = bd_normalize_class_type($nameCombined);
+    if (in_array($normName, ['private_group', 'private', 'group'], true)) {
+        return $normName;
+    }
+
     foreach (['pkg_class_type', 'class_type', 'package_type'] as $field) {
         if (!empty($pkg[$field])) {
             $norm = bd_normalize_class_type((string) $pkg[$field]);
@@ -174,17 +185,7 @@ function bd_package_type_key(array $pkg): string
         }
     }
 
-    $combined = trim(implode(' ', array_filter([
-        (string) ($pkg['name'] ?? ''),
-        (string) ($pkg['package_name'] ?? ''),
-        (string) ($pkg['category'] ?? ''),
-        (string) ($pkg['class_category'] ?? ''),
-        (string) ($pkg['type'] ?? ''),
-        (string) ($pkg['class_name'] ?? ''),
-    ])));
-
-    $norm = bd_normalize_class_type($combined);
-    return $norm !== '' ? $norm : 'group';
+    return $normName !== '' ? $normName : 'group';
 }
 
 function bd_is_package_compatible(
@@ -952,6 +953,7 @@ require __DIR__ . '/../includes/header.php';
     .bd-check {
         position: relative;
     }
+
     .bd-check input[type="checkbox"] {
         display: inline-block !important;
         position: absolute;
@@ -1061,58 +1063,62 @@ require __DIR__ . '/../includes/header.php';
                                 Use Earliest Package
                             </button>
                         </div>
-                        <?php if ($packages): ?>
-                            <p class="bd-packages__hint" id="bd-packages-hint">
-                                <?php if ($hasMultipleCompatiblePackages): ?>
-                                    Select the package you want to use, or leave unselected to automatically use your earliest purchased package.
-                                <?php else: ?>
-                                    Your compatible package is selected automatically.
-                                <?php endif; ?>
-                            </p>
-                            <?php foreach ($packages as $pkg):
-                                $pkgIdStr    = (string) ($pkg['id'] ?? '');
-                                $pkgProgKey  = bd_package_program_key($pkg);
-                                $pkgTypeKey  = bd_package_type_key($pkg);
-                                $isCompat    = bd_is_package_compatible($pkg, (string) $class['category'], (string) $class['class_name'], (string) $class['type'], $initAttendeesCount);
-                                $isEarliest  = $hasMultipleCompatiblePackages && $isCompat && ($pkgIdStr === $earliestCompatiblePkgId);
-                                $isChecked   = $isCompat && (
-                                    ($pkgIdStr !== '' && $pkgIdStr === $old['package_id'])
-                                    || !$hasMultipleCompatiblePackages
-                                );
-                                $boughtStr   = bd_format_short_date($pkg['purchased_at'] ?? null);
-                                $expStr      = bd_format_short_date($pkg['expired_at'] ?? null);
-                            ?>
-                                <label class="bd-package<?= !$isCompat ? ' is-incompatible' : '' ?>">
-                                    <input type="radio" name="package_id" value="<?= (int) $pkg['id'] ?>"
-                                        data-remaining="<?= (int) $pkg['remaining'] ?>"
-                                        data-program="<?= e($pkgProgKey) ?>"
-                                        data-class-type="<?= e($pkgTypeKey) ?>"
-                                        data-pkg-label="<?= e((string) ($pkg['name'] ?? $pkg['category'] ?? $pkg['type'] ?? '')) ?>"
-                                        <?= !$isCompat ? 'disabled' : '' ?>
-                                        <?= $isChecked ? 'checked' : '' ?>>
-                                    <span class="bd-package__card">
-                                        <span class="bd-package__info">
-                                            <span class="bd-package__name">
-                                                <?= e($pkg['name']) ?>
-                                                <span class="bd-package__tag" data-earliest-tag <?= $isEarliest ? '' : 'hidden' ?>>Earliest Purchased</span>
-                                            </span>
-                                            <span class="bd-package__desc"><?= e($pkg['type']) ?> (<?= (int) $pkg['total'] ?> Session)</span>
-                                            <span class="bd-package__meta">Purchased <?= e($boughtStr) ?> &bull; Valid until <?= e($expStr) ?></span>
-                                            <span class="bd-package__lock" <?= $isCompat ? 'hidden' : '' ?>>Not applicable for <?= e($initTargetLabel) ?></span>
+
+                        <p class="bd-packages__hint" id="bd-packages-hint" <?= $compatiblePackagesCount > 0 ? '' : 'hidden' ?>>
+                            <?php if ($hasMultipleCompatiblePackages): ?>
+                                Select the package you want to use, or leave unselected to automatically use your earliest purchased package.
+                            <?php else: ?>
+                                Your compatible package is selected automatically.
+                            <?php endif; ?>
+                        </p>
+
+                        <?php foreach ($packages as $pkg):
+                            $pkgIdStr    = (string) ($pkg['id'] ?? '');
+                            $pkgProgKey  = bd_package_program_key($pkg);
+                            $pkgTypeKey  = bd_package_type_key($pkg);
+                            $isCompat    = bd_is_package_compatible($pkg, (string) $class['category'], (string) $class['class_name'], (string) $class['type'], $initAttendeesCount);
+                            $isEarliest  = $hasMultipleCompatiblePackages && $isCompat && ($pkgIdStr === $earliestCompatiblePkgId);
+                            $isChecked   = $isCompat && (
+                                ($pkgIdStr !== '' && $pkgIdStr === $old['package_id'])
+                                || !$hasMultipleCompatiblePackages
+                            );
+                            $boughtStr   = bd_format_short_date($pkg['purchased_at'] ?? null);
+                            $expStr      = bd_format_short_date($pkg['expired_at'] ?? null);
+                        ?>
+                            <label class="bd-package" <?= !$isCompat ? 'hidden' : '' ?>>
+                                <input type="radio" name="package_id" value="<?= (int) $pkg['id'] ?>"
+                                    data-remaining="<?= (int) $pkg['remaining'] ?>"
+                                    data-program="<?= e($pkgProgKey) ?>"
+                                    data-class-type="<?= e($pkgTypeKey) ?>"
+                                    data-pkg-label="<?= e((string) ($pkg['name'] ?? $pkg['category'] ?? $pkg['type'] ?? '')) ?>"
+                                    <?= !$isCompat ? 'disabled' : '' ?>
+                                    <?= $isChecked ? 'checked' : '' ?>>
+                                <span class="bd-package__card">
+                                    <span class="bd-package__info">
+                                        <span class="bd-package__name">
+                                            <?= e($pkg['name']) ?>
+                                            <span class="bd-package__tag" data-earliest-tag <?= $isEarliest ? '' : 'hidden' ?>>Earliest Purchased</span>
                                         </span>
-                                        <span class="bd-package__badge">Available<br><?= (int) $pkg['remaining'] ?> / <?= (int) $pkg['total'] ?></span>
+                                        <span class="bd-package__desc"><?= e($pkg['type']) ?> (<?= (int) $pkg['total'] ?> Session)</span>
+                                        <span class="bd-package__meta">Purchased <?= e($boughtStr) ?> &bull; Valid until <?= e($expStr) ?></span>
                                     </span>
-                                </label>
-                            <?php endforeach; ?>
-                        <?php else: ?>
-                            <div class="bd-package__card bd-package__card--empty">
-                                <div class="bd-package__info">
-                                    <span class="bd-package__name">You have no package yet</span>
-                                    <span class="bd-package__desc">Purchase a class package to book sessions with your plan</span>
-                                </div>
-                                <a href="<?= e($packagesUrl) ?>" class="bd-package__cta">Buy Packages</a>
-                            </div>
-                        <?php endif; ?>
+                                    <span class="bd-package__badge">Available<br><?= (int) $pkg['remaining'] ?> / <?= (int) $pkg['total'] ?></span>
+                                </span>
+                            </label>
+                        <?php endforeach; ?>
+
+                       <div class="bd-package__card bd-package__card--empty" id="bd-packages-empty" <?= $compatiblePackagesCount > 0 ? 'hidden' : '' ?>>
+    <div class="bd-package__info">
+        <span class="bd-package__name" id="bd-packages-empty-title">
+            No <?= e($initTargetLabel) ?> package available
+        </span>
+        <span class="bd-package__desc" id="bd-packages-empty-desc">
+            Purchase a <?= e($initTargetLabel) ?> package to book sessions with your plan
+        </span>
+    </div>
+    <a href="<?= e($packagesUrl) ?>" class="bd-package__cta">Buy Packages</a>
+</div>
+
                         <div class="bd-error" id="bd-package-error"><?= e($errors['package'] ?? '') ?></div>
                     </div>
 

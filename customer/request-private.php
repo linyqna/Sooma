@@ -36,7 +36,13 @@ function rp_normalize_class_type(string $raw): string
     if ($v === '') {
         return '';
     }
-    if (str_contains($v, 'private group') || str_contains($v, 'private_group') || str_contains($v, 'private-group')) {
+    if (
+        str_contains($v, 'private group') ||
+        str_contains($v, 'private_group') ||
+        str_contains($v, 'private-group') ||
+        str_contains($v, 'semi private') ||
+        str_contains($v, 'semi-private')
+    ) {
         return 'private_group';
     }
     if (str_contains($v, 'private')) {
@@ -66,6 +72,17 @@ function rp_package_program_key(array $pkg): string
 
 function rp_package_type_key(array $pkg): string
 {
+    $nameCombined = trim(implode(' ', array_filter([
+        (string) ($pkg['name'] ?? ''),
+        (string) ($pkg['package_name'] ?? ''),
+        (string) ($pkg['type'] ?? ''),
+    ])));
+
+    $normName = rp_normalize_class_type($nameCombined);
+    if (in_array($normName, ['private_group', 'private', 'group'], true)) {
+        return $normName;
+    }
+
     foreach (['pkg_class_type', 'class_type', 'package_type'] as $field) {
         if (!empty($pkg[$field])) {
             $norm = rp_normalize_class_type((string) $pkg[$field]);
@@ -75,17 +92,7 @@ function rp_package_type_key(array $pkg): string
         }
     }
 
-    $combined = trim(implode(' ', array_filter([
-        (string) ($pkg['name'] ?? ''),
-        (string) ($pkg['package_name'] ?? ''),
-        (string) ($pkg['category'] ?? ''),
-        (string) ($pkg['class_category'] ?? ''),
-        (string) ($pkg['type'] ?? ''),
-        (string) ($pkg['class_name'] ?? ''),
-    ])));
-
-    $norm = rp_normalize_class_type($combined);
-    return $norm !== '' ? $norm : 'group';
+    return $normName !== '' ? $normName : 'group';
 }
 
 function rp_is_package_compatible(
@@ -95,9 +102,9 @@ function rp_is_package_compatible(
     int $attendeeCount = 1
 ): bool {
     $pkgProg    = rp_package_program_key($pkg);
-    $targetProg = rp_normalize_program($targetCategory);
+    $targetProg = rp_normalize_program($targetClassName);
     if (!in_array($targetProg, ['reformer_pilates', 'regular_yoga'], true)) {
-        $targetProg = rp_normalize_program($targetClassName);
+        $targetProg = rp_normalize_program($targetCategory);
     }
 
     $progCompatible = ($pkgProg === 'all' || !in_array($targetProg, ['reformer_pilates', 'regular_yoga'], true))
@@ -108,10 +115,156 @@ function rp_is_package_compatible(
         return false;
     }
 
-    $pkgType    = rp_package_type_key($pkg);
-    $targetType = $attendeeCount > 1 ? 'private_group' : 'private';
+    $pkgType = rp_package_type_key($pkg);
+    if ($pkgType === 'all') {
+        return true;
+    }
 
-    return $pkgType === 'all' || $pkgType === $targetType;
+    if ($attendeeCount > 1) {
+        return in_array($pkgType, ['private_group', 'group'], true);
+    }
+
+    return $pkgType === 'private';
+}
+
+function rp_fetch_user_profile(int $userId, array $sessionUser): array
+{
+    $profile = [
+        'name'  => trim((string) ($sessionUser['name'] ?? $sessionUser['full_name'] ?? '')),
+        'phone' => trim((string) ($sessionUser['phone_number'] ?? $sessionUser['phone'] ?? '')),
+        'email' => trim((string) ($sessionUser['email'] ?? '')),
+    ];
+
+    if ($userId <= 0) {
+        return $profile;
+    }
+
+    try {
+        $pdo = bd_pdo();
+        $stmt = $pdo->prepare("
+            select trim(coalesce(u.name, '')) as name,
+                   trim(coalesce(u.phone_number, '')) as phone,
+                   trim(coalesce(u.email, '')) as email
+              from sooma_wellness.users u
+             where u.user_id = :uid
+             limit 1
+        ");
+        $stmt->execute([':uid' => $userId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if ($row) {
+            if ($row['name'] !== '') {
+                $profile['name'] = (string) $row['name'];
+            }
+            if ($row['phone'] !== '') {
+                $profile['phone'] = (string) $row['phone'];
+            }
+            if ($row['email'] !== '') {
+                $profile['email'] = (string) $row['email'];
+            }
+        }
+    } catch (Throwable $ignore) {
+    }
+
+    return $profile;
+}
+
+function rp_fetch_classes_list(): array
+{
+    try {
+        $pdo = bd_pdo();
+        $stmt = $pdo->query("
+            select class_id,
+                   trim(class_name) as base_name,
+                   coalesce(nullif(trim(to_jsonb(mc)->>'level'), ''), 'All Levels (Customized)') as level,
+                   coalesce(
+                       nullif(mc.price, 0),
+                       case when lower(mc.class_name) like '%yoga%' then 65000 else 180000 end
+                   )::int as price
+              from sooma_wellness.master_classes mc
+             where coalesce(nullif(trim(to_jsonb(mc)->>'status'), ''), 'active') = 'active'
+             order by class_id asc
+        ");
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        if (!empty($rows)) {
+            $list = [];
+            foreach ($rows as $row) {
+                $baseName = (string) $row['base_name'];
+                $isYoga   = str_contains(strtolower($baseName), 'yoga');
+                $display  = str_starts_with(strtolower($baseName), 'private')
+                    ? $baseName
+                    : 'Private ' . $baseName;
+                $list[] = [
+                    'class_id'   => (int) $row['class_id'],
+                    'class_name' => $display,
+                    'category'   => $baseName,
+                    'level'      => (string) $row['level'],
+                    'price'      => (int) $row['price'],
+                    'image'      => $isYoga ? '../assets/images/class-yoga.jpg' : '../assets/images/class-pilates.jpg',
+                ];
+            }
+            return $list;
+        }
+    } catch (Throwable $ignore) {
+    }
+
+    return [
+        [
+            'class_id'   => 1,
+            'class_name' => 'Private Reformer Pilates',
+            'category'   => 'Reformer Pilates',
+            'level'      => 'All Levels (Customized)',
+            'price'      => 180000,
+            'image'      => '../assets/images/class-pilates.jpg',
+        ],
+        [
+            'class_id'   => 2,
+            'class_name' => 'Private Regular Yoga',
+            'category'   => 'Regular Yoga',
+            'level'      => 'All Levels (Customized)',
+            'price'      => 65000,
+            'image'      => '../assets/images/class-yoga.jpg',
+        ],
+    ];
+}
+
+function rp_fetch_coaches_list(): array
+{
+    try {
+        $pdo = bd_pdo();
+        $stmt = $pdo->query("
+            select i.instructor_id,
+                   i.user_id,
+                   trim(u.name) as name,
+                   coalesce(nullif(trim(i.specialization), ''), nullif(trim(i.title), ''), 'all') as raw_program
+              from sooma_wellness.instructors i
+              join sooma_wellness.users u on u.user_id = i.user_id
+             where u.role_id = 2
+             order by u.name asc
+        ");
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+        $coaches = [];
+        foreach ($rows as $row) {
+            $name = trim((string) ($row['name'] ?? ''));
+            if ($name === '') {
+                continue;
+            }
+
+            $prog = rp_normalize_program((string) ($row['raw_program'] ?? 'all'));
+            if (!in_array($prog, ['reformer_pilates', 'regular_yoga'], true)) {
+                $prog = 'all';
+            }
+
+            $coaches[] = [
+                'name'    => $name,
+                'program' => $prog,
+            ];
+        }
+
+        return $coaches;
+    } catch (Throwable $ignore) {
+        return [];
+    }
 }
 
 function rp_fetch_sorted_user_packages(int $userId, array $fallback = []): array
@@ -180,11 +333,7 @@ $packagesUrl  = 'packages.php';
 
 $sessionUser = $_SESSION['user'] ?? [];
 $userId      = (int) ($sessionUser['id'] ?? $sessionUser['user_id'] ?? 0);
-$currentUser = [
-    'name'  => (string) ($sessionUser['full_name'] ?? $sessionUser['name'] ?? 'Tiara Pasha'),
-    'phone' => (string) ($sessionUser['phone'] ?? '081234567890'),
-    'email' => (string) ($sessionUser['email'] ?? 'tiara@example.com'),
-];
+$currentUser = rp_fetch_user_profile($userId, $sessionUser);
 
 $packages = [];
 if ($userId > 0) {
@@ -199,31 +348,8 @@ if ($userId > 0) {
     $packages = rp_fetch_sorted_user_packages($userId, $fallbackPkgs);
 }
 
-$classesList = [
-    [
-        'class_name' => 'Private Reformer Pilates',
-        'category'   => 'Reformer Pilates',
-        'level'      => 'All Levels (Customized)',
-        'price'      => 180000,
-        'image'      => '../assets/images/class-pilates.jpg',
-    ],
-    [
-        'class_name' => 'Private Regular Yoga',
-        'category'   => 'Regular Yoga',
-        'level'      => 'All Levels (Customized)',
-        'price'      => 65000,
-        'image'      => '../assets/images/class-yoga.jpg',
-    ],
-];
-
-$coachesList = [
-    ['name' => 'Alifa',   'program' => 'regular_yoga'],
-    ['name' => 'Bintari', 'program' => 'regular_yoga'],
-    ['name' => 'Bunga',   'program' => 'reformer_pilates'],
-    ['name' => 'Grace',   'program' => 'reformer_pilates'],
-    ['name' => 'Ulung',   'program' => 'regular_yoga'],
-    ['name' => 'Vanessa', 'program' => 'reformer_pilates'],
-];
+$classesList = rp_fetch_classes_list();
+$coachesList = rp_fetch_coaches_list();
 
 function rp_attendee_card($idx, array $a, bool $removable): void
 {
@@ -280,7 +406,7 @@ function rp_attendee_card($idx, array $a, bool $removable): void
                     <input type="checkbox"
                         name="attendees[<?= e($i) ?>][not_pregnant]"
                         value="1"
-                        <?= !empty($a['not_pregnant']) ? 'unchecked' : '' ?> required>
+                        <?= !empty($a['not_pregnant']) ? 'checked' : '' ?> required>
                     <span class="bd-check__box" aria-hidden="true">
                         <i class="ph ph-square"></i>
                         <i class="ph ph-check-square"></i>
@@ -343,7 +469,7 @@ $resCategory = $rawResCat !== ''
     ? (str_ends_with(strtolower($rawResCat), 'class') ? $rawResCat : $rawResCat . ' Class')
     : ($activeClass['category'] . ' Class');
 
-$resCode      = (string) ($lastSubmitted['booking_code'] ?? 'REQ-0000');
+$resCode      = (string) ($lastSubmitted['booking_code'] ?? '');
 $resHero      = (string) ($lastSubmitted['image'] ?? $activeClass['image']);
 $resTitle     = (string) ($lastSubmitted['class_name'] ?? $activeClass['class_name']);
 $resDate      = (string) ($lastSubmitted['date_readable'] ?? $initDateObj->format('l, j F Y'));
@@ -404,7 +530,9 @@ require __DIR__ . '/../includes/header.php';
                 <div class="rp-note-box" id="rp-res-details">
                     <?php if ($showSuccessOnLoad): ?>
                         <strong>Submitted Details:</strong><br>
-                        &bull; Request ID: <strong><?= e($resCode) ?></strong><br>
+                        <?php if ($resCode !== ''): ?>
+                            &bull; Request ID: <strong><?= e($resCode) ?></strong><br>
+                        <?php endif; ?>
                         &bull; Class: <?= e($resTitle) ?> (<?= e($resPeople) ?>)<br>
                         &bull; Level: <?= e($resLevel) ?><br>
                         &bull; Schedule: <?= e($resDate) ?>, <?= e($resTime) ?><br>
@@ -480,9 +608,9 @@ require __DIR__ . '/../includes/header.php';
             <div class="bd-left">
 
                 <section class="bd-section">
-                    <h2 class="bd-section__title">Session &amp; Schedule Preference</h2>
+                    <h2 class="bd-section__title">Session & Schedule Preference</h2>
                     <p class="bd-section__hint">
-                        Choose your preferred class, day &amp; date, time slot, coach, and level for your private session.
+                        Choose your preferred class, day & date, time slot, coach, and level for your private session.
                     </p>
 
                     <div class="bd-attendee" data-rp-card>
@@ -501,6 +629,7 @@ require __DIR__ . '/../includes/header.php';
                                     <select class="bd-input rp-select" id="rp-class" name="class_index" required>
                                         <?php foreach ($classesList as $idx => $cls): ?>
                                             <option value="<?= (int) $idx ?>"
+                                                data-class-id="<?= (int) ($cls['class_id'] ?? ($idx + 1)) ?>"
                                                 data-name="<?= e($cls['class_name']) ?>"
                                                 data-category="<?= e($cls['category']) ?>"
                                                 data-level="<?= e($cls['level']) ?>"
@@ -621,58 +750,62 @@ require __DIR__ . '/../includes/header.php';
 
                     <div id="rp-packages" class="bd-packages" hidden>
                         <div class="bd-packages__header">
-                            <h3 class="bd-packages__title">My Packages</h3>
+                            <h3 class="bd-packages__title" id="rp-packages-title">My Private Packages</h3>
                             <button type="button" class="bd-packages__clear" id="rp-clear-package" hidden>
                                 <?= $hasMultipleCompatiblePackages ? 'Use Earliest (Default)' : 'Use Default Package' ?>
                             </button>
                         </div>
-                        <?php if ($packages): ?>
-                            <p class="bd-packages__hint" id="rp-packages-hint">
-                                <?php if ($hasMultipleCompatiblePackages): ?>
-                                    Select the package you want to use, or leave unselected to automatically use your earliest purchased package.
-                                <?php else: ?>
-                                    Select the package you want or leave unselected to automatically use your package.
-                                <?php endif; ?>
-                            </p>
-                            <?php foreach ($packages as $pkg):
-                                $pkgIdStr    = (string) ($pkg['id'] ?? '');
-                                $pkgProgKey  = rp_package_program_key($pkg);
-                                $pkgTypeKey  = rp_package_type_key($pkg);
-                                $isCompat    = rp_is_package_compatible($pkg, (string) $activeClass['category'], (string) $activeClass['class_name'], $initAttendeeCount);
-                                $isEarliest  = $hasMultipleCompatiblePackages && $isCompat && ($pkgIdStr === $earliestCompatiblePkgId);
-                                $boughtStr   = rp_format_short_date($pkg['purchased_at'] ?? null);
-                                $expStr      = rp_format_short_date($pkg['expired_at'] ?? null);
-                            ?>
-                                <label class="bd-package<?= !$isCompat ? ' is-incompatible' : '' ?>">
-                                    <input type="radio" name="package_id" value="<?= (int) $pkg['id'] ?>"
-                                        data-remaining="<?= (int) $pkg['remaining'] ?>"
-                                        data-program="<?= e($pkgProgKey) ?>"
-                                        data-class-type="<?= e($pkgTypeKey) ?>"
-                                        data-pkg-label="<?= e((string) ($pkg['name'] ?? $pkg['category'] ?? $pkg['type'] ?? '')) ?>"
-                                        <?= !$isCompat ? 'disabled' : '' ?>>
-                                    <span class="bd-package__card">
-                                        <span class="bd-package__info">
-                                            <span class="bd-package__name">
-                                                <?= e($pkg['name']) ?>
-                                                <span class="bd-package__tag" data-earliest-tag <?= $isEarliest ? '' : 'hidden' ?>>Earliest Purchased</span>
-                                            </span>
-                                            <span class="bd-package__desc"><?= e($pkg['type']) ?> (<?= (int) $pkg['total'] ?> Session)</span>
-                                            <span class="bd-package__meta">Purchased <?= e($boughtStr) ?> &bull; Valid until <?= e($expStr) ?></span>
-                                            <span class="bd-package__lock" <?= $isCompat ? 'hidden' : '' ?>>Not applicable for Private <?= e($activeClass['category']) ?></span>
+
+                        <p class="bd-packages__hint" id="rp-packages-hint" <?= $compatiblePackagesCount > 0 ? '' : 'hidden' ?>>
+                            <?php if ($hasMultipleCompatiblePackages): ?>
+                                Select the package you want to use, or leave unselected to automatically use your earliest purchased package.
+                            <?php else: ?>
+                                Select the package you want or leave unselected to automatically use your package.
+                            <?php endif; ?>
+                        </p>
+
+                        <?php foreach ($packages as $pkg):
+                            $pkgIdStr    = (string) ($pkg['id'] ?? '');
+                            $pkgProgKey  = rp_package_program_key($pkg);
+                            $pkgTypeKey  = rp_package_type_key($pkg);
+                            $isCompat    = rp_is_package_compatible($pkg, (string) $activeClass['category'], (string) $activeClass['class_name'], $initAttendeeCount);
+                            $isEarliest  = $hasMultipleCompatiblePackages && $isCompat && ($pkgIdStr === $earliestCompatiblePkgId);
+                            $boughtStr   = rp_format_short_date($pkg['purchased_at'] ?? null);
+                            $expStr      = rp_format_short_date($pkg['expired_at'] ?? null);
+                        ?>
+                            <label class="bd-package" <?= !$isCompat ? 'hidden' : '' ?>>
+                                <input type="radio" name="package_id" value="<?= (int) $pkg['id'] ?>"
+                                    data-remaining="<?= (int) $pkg['remaining'] ?>"
+                                    data-program="<?= e($pkgProgKey) ?>"
+                                    data-class-type="<?= e($pkgTypeKey) ?>"
+                                    data-pkg-label="<?= e((string) ($pkg['name'] ?? $pkg['category'] ?? $pkg['type'] ?? '')) ?>"
+                                    <?= !$isCompat ? 'disabled' : '' ?>>
+                                <span class="bd-package__card">
+                                    <span class="bd-package__info">
+                                        <span class="bd-package__name">
+                                            <?= e($pkg['name']) ?>
+                                            <span class="bd-package__tag" data-earliest-tag <?= $isEarliest ? '' : 'hidden' ?>>Earliest Purchased</span>
                                         </span>
-                                        <span class="bd-package__badge">Available<br><?= (int) $pkg['remaining'] ?> / <?= (int) $pkg['total'] ?></span>
+                                        <span class="bd-package__desc"><?= e($pkg['type']) ?> (<?= (int) $pkg['total'] ?> Session)</span>
+                                        <span class="bd-package__meta">Purchased <?= e($boughtStr) ?> &bull; Valid until <?= e($expStr) ?></span>
                                     </span>
-                                </label>
-                            <?php endforeach; ?>
-                        <?php else: ?>
-                            <div class="bd-package__card bd-package__card--empty">
-                                <div class="bd-package__info">
-                                    <span class="bd-package__name">You have no package yet</span>
-                                    <span class="bd-package__desc">Purchase a class package to use sessions for your private request</span>
-                                </div>
-                                <a href="<?= e($packagesUrl) ?>" class="bd-package__cta">Buy Packages</a>
+                                    <span class="bd-package__badge">Available<br><?= (int) $pkg['remaining'] ?> / <?= (int) $pkg['total'] ?></span>
+                                </span>
+                            </label>
+                        <?php endforeach; ?>
+
+                        <div class="bd-package__card bd-package__card--empty" id="rp-packages-empty" <?= $compatiblePackagesCount > 0 ? 'hidden' : '' ?>>
+                            <div class="bd-package__info">
+                                <span class="bd-package__name" id="rp-packages-empty-title">
+                                    No Private <?= e($activeClass['category']) ?> package available
+                                </span>
+                                <span class="bd-package__desc" id="rp-packages-empty-desc">
+                                    Purchase a Private <?= e($activeClass['category']) ?> package to use sessions for this request
+                                </span>
                             </div>
-                        <?php endif; ?>
+                            <a href="<?= e($packagesUrl) ?>" class="bd-package__cta">Buy Packages</a>
+                        </div>
+
                         <div class="bd-error" id="rp-package-error"></div>
                     </div>
                 </section>
