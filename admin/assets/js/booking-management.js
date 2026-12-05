@@ -412,14 +412,44 @@
         );
     }
 
-    function showReceiptEmpty(message) {
+    function isPackagePaymentItem(item) {
+        if (!item) return false;
+        var pType = String(item.payment_type || item.payment_type_choice || item.payment_method || '').trim().toLowerCase();
+        return Boolean(
+            item.is_package ||
+            pType === 'package' ||
+            pType === 'packages' ||
+            pType === 'package_plan' ||
+            item.package_name
+        );
+    }
+
+    function showReceiptEmpty(message, options) {
+        var opts = options || {};
+        var figureEl = receiptEmpty ? receiptEmpty.closest('.receipt-figure') : null;
+
         if (receiptImg) {
             receiptImg.onerror = null;
             receiptImg.hidden = true;
             receiptImg.removeAttribute('src');
         }
+        if (figureEl) {
+            figureEl.classList.toggle('receipt-figure--package', Boolean(opts.isPackage));
+        }
         if (receiptEmpty) {
-            receiptEmpty.textContent = message;
+            if (opts.isPackage) {
+                var pkgTitle = opts.packageName
+                    ? escapeHtml(opts.packageName)
+                    : 'Package Plan';
+                receiptEmpty.innerHTML =
+                    '<span class="receipt-package-badge">' +
+                        '<i class="ph-fill ph-package" aria-hidden="true"></i> Paid with Package Plan' +
+                    '</span>' +
+                    '<strong class="receipt-package-title">' + pkgTitle + '</strong>' +
+                    '<span class="receipt-package-desc">1 session has been deducted from the customer\'s active package. No transfer receipt upload is required.</span>';
+            } else {
+                receiptEmpty.textContent = message;
+            }
             receiptEmpty.hidden = false;
         }
     }
@@ -433,25 +463,44 @@
 
         var status = item.status || 'pending';
         var isPrivateReq = isPrivateRequestItem(item);
+        var isPackagePay = isPackagePaymentItem(item);
         var receiptSrc = resolveReceiptSrc(item.receipt);
+        var figureEl = receiptEmpty ? receiptEmpty.closest('.receipt-figure') : null;
+        var feedbackBox = $('receiptFeedback');
 
         var eyebrowEl = receiptModal.querySelector('.dash-modal__eyebrow');
         if (eyebrowEl) {
-            eyebrowEl.textContent = isPrivateReq ? 'Verify Private Request' : 'Verify Payment Receipt';
+            if (isPrivateReq) {
+                eyebrowEl.textContent = 'Verify Private Request';
+            } else if (isPackagePay) {
+                eyebrowEl.textContent = 'Payment Details • Package';
+            } else {
+                eyebrowEl.textContent = 'Verify Payment Receipt';
+            }
         }
 
         if (receiptSrc) {
+            if (figureEl) figureEl.classList.remove('receipt-figure--package');
             receiptEmpty.hidden = true;
             receiptImg.hidden = false;
             receiptImg.alt = 'Payment receipt of ' + item.name + ' (' + item.display_id + ')';
             receiptImg.onerror = function () { showReceiptEmpty('The receipt image could not be loaded.'); };
             receiptImg.src = receiptSrc;
+        } else if (isPackagePay) {
+            showReceiptEmpty('', {
+                isPackage: true,
+                packageName: item.package_name || ''
+            });
         } else {
             showReceiptEmpty(
                 isPrivateReq
                     ? 'Private session request — customer will upload payment receipt after you approve this request.'
                     : 'No payment receipt has been uploaded yet.'
             );
+        }
+
+        if (feedbackBox) {
+            feedbackBox.hidden = isPackagePay && status === 'confirmed';
         }
 
         if (categoryInput) {
@@ -468,6 +517,8 @@
         }
         if (reasonError) reasonError.hidden = true;
 
+        receiptNote.classList.toggle('dash-modal__note--package', isPackagePay && status === 'confirmed');
+
         if (status === 'confirmed' || status === 'rejected') {
             if (categoryInput) categoryInput.disabled = true;
             if (reasonInput) reasonInput.disabled = true;
@@ -476,9 +527,15 @@
             if (btnCloseReceipt) btnCloseReceipt.hidden = false;
 
             receiptNote.hidden = false;
-            receiptNote.textContent = status === 'confirmed'
-                ? 'This payment has already been confirmed.'
-                : (isPrivateReq ? 'This private request has been rejected.' : 'This payment has been rejected.');
+            if (status === 'confirmed') {
+                receiptNote.textContent = isPackagePay
+                    ? 'Confirmed automatically via Package Plan.'
+                    : 'This payment has already been confirmed.';
+            } else {
+                receiptNote.textContent = isPrivateReq
+                    ? 'This private request has been rejected.'
+                    : 'This payment has been rejected.';
+            }
         } else if (status === 'check' || (isPrivateReq && status === 'pending')) {
             if (categoryInput) categoryInput.disabled = false;
             if (reasonInput) reasonInput.disabled = false;
