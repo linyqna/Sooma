@@ -231,6 +231,42 @@ h1, h2, h3, p { margin: 0; }
 .site-header__toggle,
 .site-header__burger { display: none; }
 
+/* Wrapper item CTA biar align center secara vertikal di dalam header */
+.site-nav__item--cta {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    margin-left: 16px;
+}
+
+.site-nav__link--cta {
+    height: auto;
+    padding: 10px 24px;
+    border-radius: 20px 0 20px 0;
+    background-color: var(--color-text, #3e322b);
+    color: var(--color-bg, #f6f4ee);
+    font-weight: 500;
+    font-size: 16px;
+    text-decoration: none;
+    transition: background-color var(--nav-transition), transform var(--nav-transition);
+}
+
+.site-nav__link--cta:hover,
+.site-nav__link--cta:focus-visible {
+    opacity: 1;
+    text-decoration: none;
+    background-color: #2b221d;
+    transform: translateY(-1px);
+    box-shadow: 0 6px 16px rgba(62, 50, 43, 0.25);
+}
+
+.site-nav__link--cta.active {
+    background-color: var(--sage-dark, #7b8678);
+    color: var(--color-white, #ffffff);
+    box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.45);
+}
+
 @media (max-width: 1400px) {
     .site-header { width: calc(100% - 48px); }
 }

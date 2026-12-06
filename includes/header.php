@@ -97,8 +97,8 @@ $customerMenus = [
     'about-us'   => 'About Us',
     'class'      => 'Class',
     'packages'   => 'Packages',
-    'timetable'  => 'Timetable',
     'contact-us' => 'Contact Us',
+    'timetable'  => 'Book Now',
 ];
 
 // Menu untuk Admin
@@ -175,15 +175,16 @@ $isAuthPage = (strpos($_SERVER['REQUEST_URI'], 'login') !== false || strpos($_SE
                     Welcome, Coach <strong><?= header_e($coachName) ?></strong>
                 </div>
 
-            <?php else: ?>
+           <?php else: ?>
                 <nav class="site-nav" aria-label="Main navigation">
                     <ul class="site-nav__list">
                         <?php foreach ($customerMenus as $slug => $label):
                             $href = "{$slug}.php";
                             $isActive = (($_GET['page'] ?? '') === $slug) || ($currentPage === $href);
+                            $isCta = ($slug === 'timetable');
                         ?>
-                            <li class="site-nav__item">
-                                <a class="site-nav__link<?= $isActive ? ' active' : '' ?>"
+                            <li class="site-nav__item<?= $isCta ? ' site-nav__item--cta' : '' ?>">
+                                <a class="site-nav__link<?= $isCta ? ' site-nav__link--cta' : '' ?><?= $isActive ? ' active' : '' ?>"
                                     href="<?= header_e($href) ?>"
                                     <?= $isActive ? 'aria-current="page"' : '' ?>>
                                     <?= header_e($label) ?>
