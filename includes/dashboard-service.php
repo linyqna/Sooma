@@ -112,7 +112,10 @@ if (!function_exists('getDashboardPayload')) {
                    b.booking_status,
                    b.payment_type_choice,
                    b.user_package_id,
+                   b.is_rescheduled,
+                   b.reschedule_schedule_id,
                    coalesce(
+                       nullif(trim(cs_resched.class_type), ''),
                        nullif(trim(b.class_type), ''),
                        nullif(trim(cs.class_type), ''),
                        'Regular'
@@ -121,6 +124,7 @@ if (!function_exists('getDashboardPayload')) {
                    mc.class_name,
                    mc.price,
                    coalesce(
+                       nullif(trim(cs_resched.level), ''),
                        case
                            when lower(coalesce(nullif(trim(b.class_type), ''), nullif(trim(cs.class_type), ''), 'Regular')) = 'private'
                             and (nullif(trim(cs.level), '') is null or lower(trim(cs.level)) = 'all level')
@@ -139,13 +143,18 @@ if (!function_exists('getDashboardPayload')) {
                        nullif(trim(cs.level), ''),
                        'All Level'
                    ) as level,
-                   cs.schedule_date,
-                   to_char(cs.schedule_date, 'YYYY-MM-DD') as date_iso,
-                   to_char(cs.schedule_date, 'DD Mon YYYY') || '<br>' ||
-                   to_char(cs.start_time, 'HH24:MI') || ' - ' || to_char(cs.end_time, 'HH24:MI') as date_table,
+                   coalesce(cs_resched.schedule_date, cs.schedule_date) as schedule_date,
+                   to_char(coalesce(cs_resched.schedule_date, cs.schedule_date), 'YYYY-MM-DD') as date_iso,
+                   to_char(coalesce(cs_resched.schedule_date, cs.schedule_date), 'DD Mon YYYY') || '<br>' ||
+                   to_char(coalesce(cs_resched.start_time, cs.start_time), 'HH24:MI') || ' - ' ||
+                   to_char(coalesce(cs_resched.end_time, cs.end_time), 'HH24:MI') as date_table,
+                   to_char(coalesce(cs_resched.schedule_date, cs.schedule_date), 'DD Mon YYYY') || ' (' ||
+                   to_char(coalesce(cs_resched.start_time, cs.start_time), 'HH24:MI') || ' - ' ||
+                   to_char(coalesce(cs_resched.end_time, cs.end_time), 'HH24:MI') || ')' as schedule_full,
                    to_char(cs.schedule_date, 'DD Mon YYYY') || ' (' ||
-                   to_char(cs.start_time, 'HH24:MI') || ' - ' || to_char(cs.end_time, 'HH24:MI') || ')' as schedule_full,
-                   coalesce(u_inst.name, '-') as coach,
+                   to_char(cs.start_time, 'HH24:MI') || ' - ' ||
+                   to_char(cs.end_time, 'HH24:MI') || ')' as original_date_label,
+                   coalesce(u_inst_resched.name, u_inst.name, '-') as coach,
                    p.payment_id,
                    p.gross_amount,
                    p.payment_method,
@@ -179,8 +188,9 @@ if (!function_exists('getDashboardPayload')) {
                        )
                    ) as attendee_count,
                    extract(epoch from coalesce(
+                       case when b.is_rescheduled is true then b.updated_at::timestamptz else null end,
                        b.booked_at::timestamptz,
-                       (cs.schedule_date + cs.start_time)::timestamptz
+                       (coalesce(cs_resched.schedule_date, cs.schedule_date) + coalesce(cs_resched.start_time, cs.start_time))::timestamptz
                    )) as sort_ts
               from sooma_wellness.bookings b
               join sooma_wellness.customers c on c.customer_id = b.customer_id
@@ -189,25 +199,32 @@ if (!function_exists('getDashboardPayload')) {
               join sooma_wellness.master_classes mc on mc.class_id = cs.class_id
               left join sooma_wellness.instructors inst on inst.instructor_id = cs.instructor_id
               left join sooma_wellness.users u_inst on u_inst.user_id = inst.user_id
+              left join sooma_wellness.class_schedules cs_resched on cs_resched.schedule_id = b.reschedule_schedule_id
+              left join sooma_wellness.instructors inst_resched on inst_resched.instructor_id = cs_resched.instructor_id
+              left join sooma_wellness.users u_inst_resched on u_inst_resched.user_id = inst_resched.user_id
               left join sooma_wellness.payments p on p.payment_id = b.payment_id
               left join sooma_wellness.user_packages up on up.user_package_id = b.user_package_id
               left join sooma_wellness.packages pkg on pkg.package_id = up.package_id
-             order by b.booking_id desc
+             order by
+                case when b.is_rescheduled is true then 0 else 1 end asc,
+                sort_ts desc,
+                b.booking_id desc
         ");
 
         $combinedItems = [];
 
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            $idStr       = (string) $r['booking_id'];
-            $bStatus     = strtolower(trim((string) ($r['booking_status'] ?? 'pending')));
-            $vStatus     = strtolower(trim((string) ($r['verification_status'] ?? '')));
-            $payChoice   = strtolower(trim((string) ($r['payment_type_choice'] ?? '')));
-            $payMethod   = strtolower(trim((string) ($r['payment_method'] ?? '')));
-            $packageName = trim((string) ($r['package_name'] ?? ''));
-            $hasUserPkg  = !empty($r['user_package_id']);
-            $rawProof    = trim((string) ($r['payment_proof'] ?? ''));
-            $hasProof    = $rawProof !== '';
-            $classType   = ucfirst(strtolower(trim((string) ($r['class_type'] ?? 'Regular'))));
+            $idStr         = (string) $r['booking_id'];
+            $bStatus       = strtolower(trim((string) ($r['booking_status'] ?? 'pending')));
+            $vStatus       = strtolower(trim((string) ($r['verification_status'] ?? '')));
+            $payChoice     = strtolower(trim((string) ($r['payment_type_choice'] ?? '')));
+            $payMethod     = strtolower(trim((string) ($r['payment_method'] ?? '')));
+            $packageName   = trim((string) ($r['package_name'] ?? ''));
+            $hasUserPkg    = !empty($r['user_package_id']);
+            $rawProof      = trim((string) ($r['payment_proof'] ?? ''));
+            $hasProof      = $rawProof !== '';
+            $classType     = ucfirst(strtolower(trim((string) ($r['class_type'] ?? 'Regular'))));
+            $isRescheduled = !empty($r['is_rescheduled']) && $r['is_rescheduled'] !== 'f';
 
             $isPackage = $hasUserPkg
                       || in_array($payChoice, ['package', 'packages', 'package_plan'], true)
@@ -257,33 +274,37 @@ if (!function_exists('getDashboardPayload')) {
             $levelStr = trim((string) ($r['level'] ?? 'All Level')) ?: 'All Level';
 
             $combinedItems[] = [
-                'sort_ts'    => (float) ($r['sort_ts'] ?? 0),
-                'priority'   => 1,
-                'numeric_id' => (int) $r['booking_id'],
-                'data'       => [
-                    'id'                 => $idStr,
-                    'display_id'         => '#' . ltrim((string) $r['display_id'], '#'),
-                    'name'               => (string) $r['customer_name'],
-                    'class_name'         => (string) $r['class_name'],
-                    'level'              => $levelStr,
-                    'class_level'        => $r['class_name'] . ' — ' . $levelStr,
-                    'class_type'         => $classType,
-                    'booking_status'     => $bStatus,
-                    'private_status'     => $bStatus,
-                    'is_accepted'        => $isAccepted,
-                    'is_private_request' => false,
-                    'payment_type'       => $isPackage ? 'package' : ($payMethod !== '' ? $payMethod : $payChoice),
-                    'is_package'         => $isPackage,
-                    'package_name'       => $packageName,
-                    'date_iso'           => (string) $r['date_iso'],
-                    'date_table'         => (string) $r['date_table'],
-                    'schedule'           => (string) $r['schedule_full'],
-                    'medical'            => $r['medical_notes'] ?: '-',
-                    'coach'              => (string) $r['coach'],
-                    'status'             => $uiStatus,
-                    'amount'             => 'Rp' . number_format($amount, 0, '.', ','),
-                    'receipt'            => $proofUrl,
-                    'admin_note'         => (string) ($r['admin_note'] ?? ''),
+                'sort_ts'        => (float) ($r['sort_ts'] ?? 0),
+                'priority'       => $isRescheduled ? 0 : 1,
+                'is_rescheduled' => $isRescheduled ? 1 : 0,
+                'resched_sched'  => (int) ($r['reschedule_schedule_id'] ?? 0),
+                'numeric_id'     => (int) $r['booking_id'],
+                'data'           => [
+                    'id'                  => $idStr,
+                    'display_id'          => '#' . ltrim((string) $r['display_id'], '#'),
+                    'name'                => (string) $r['customer_name'],
+                    'class_name'          => (string) $r['class_name'],
+                    'level'               => $levelStr,
+                    'class_level'         => $r['class_name'] . ' — ' . $levelStr,
+                    'class_type'          => $classType,
+                    'booking_status'      => $bStatus,
+                    'private_status'      => $bStatus,
+                    'is_accepted'         => $isAccepted,
+                    'is_private_request'  => false,
+                    'payment_type'        => $isPackage ? 'package' : ($payMethod !== '' ? $payMethod : $payChoice),
+                    'is_package'          => $isPackage,
+                    'package_name'        => $packageName,
+                    'date_iso'            => (string) $r['date_iso'],
+                    'date_table'          => (string) $r['date_table'],
+                    'schedule'            => (string) $r['schedule_full'],
+                    'is_rescheduled'      => $isRescheduled,
+                    'original_date_label' => $isRescheduled ? (string) ($r['original_date_label'] ?? '') : '',
+                    'medical'             => $r['medical_notes'] ?: '-',
+                    'coach'               => (string) $r['coach'],
+                    'status'              => $uiStatus,
+                    'amount'              => 'Rp' . number_format($amount, 0, '.', ','),
+                    'receipt'             => $proofUrl,
+                    'admin_note'          => (string) ($r['admin_note'] ?? ''),
                 ],
             ];
         }
@@ -345,33 +366,37 @@ if (!function_exists('getDashboardPayload')) {
             }
 
             $combinedItems[] = [
-                'sort_ts'    => (float) ($rc['sort_ts'] ?? 0),
-                'priority'   => $uiStatus === 'pending' ? 0 : 2,
-                'numeric_id' => (int) $rc['request_id'],
-                'data'       => [
-                    'id'                 => $reqIdStr,
-                    'display_id'         => sprintf('#REQ-%04d', (int) $rc['request_id']),
-                    'name'               => (string) $rc['customer_name'],
-                    'class_name'         => (string) $rc['class_name'],
-                    'level'              => $levelStr,
-                    'class_level'        => $rc['class_name'] . ' — ' . $levelStr,
-                    'class_type'         => 'Private',
-                    'booking_status'     => $rcStatus,
-                    'private_status'     => $rcStatus,
-                    'is_accepted'        => false,
-                    'is_private_request' => true,
-                    'payment_type'       => $isReqPkg ? 'package' : $payMethod,
-                    'is_package'         => $isReqPkg,
-                    'package_name'       => trim((string) ($rc['package_name'] ?? '')),
-                    'date_iso'           => (string) $rc['date_iso'],
-                    'date_table'         => (string) $rc['date_table'],
-                    'schedule'           => (string) $rc['schedule_full'],
-                    'medical'            => $rc['medical_notes'] ?: '-',
-                    'coach'              => (string) $rc['preferred_coach'],
-                    'status'             => $uiStatus,
-                    'amount'             => 'Rp' . number_format($amount, 0, '.', ','),
-                    'receipt'            => '',
-                    'admin_note'         => (string) ($rc['admin_note'] ?? ''),
+                'sort_ts'        => (float) ($rc['sort_ts'] ?? 0),
+                'priority'       => $uiStatus === 'pending' ? 0 : 2,
+                'is_rescheduled' => 0,
+                'resched_sched'  => 0,
+                'numeric_id'     => (int) $rc['request_id'],
+                'data'           => [
+                    'id'                  => $reqIdStr,
+                    'display_id'          => sprintf('#REQ-%04d', (int) $rc['request_id']),
+                    'name'                => (string) $rc['customer_name'],
+                    'class_name'          => (string) $rc['class_name'],
+                    'level'               => $levelStr,
+                    'class_level'         => $rc['class_name'] . ' — ' . $levelStr,
+                    'class_type'          => 'Private',
+                    'booking_status'      => $rcStatus,
+                    'private_status'      => $rcStatus,
+                    'is_accepted'         => false,
+                    'is_private_request'  => true,
+                    'payment_type'        => $isReqPkg ? 'package' : $payMethod,
+                    'is_package'          => $isReqPkg,
+                    'package_name'        => trim((string) ($rc['package_name'] ?? '')),
+                    'date_iso'            => (string) $rc['date_iso'],
+                    'date_table'          => (string) $rc['date_table'],
+                    'schedule'            => (string) $rc['schedule_full'],
+                    'is_rescheduled'      => false,
+                    'original_date_label' => '',
+                    'medical'             => $rc['medical_notes'] ?: '-',
+                    'coach'               => (string) $rc['preferred_coach'],
+                    'status'              => $uiStatus,
+                    'amount'              => 'Rp' . number_format($amount, 0, '.', ','),
+                    'receipt'             => '',
+                    'admin_note'          => (string) ($rc['admin_note'] ?? ''),
                 ],
             ];
         }
@@ -380,8 +405,14 @@ if (!function_exists('getDashboardPayload')) {
             if ($a['priority'] !== $b['priority']) {
                 return $a['priority'] <=> $b['priority'];
             }
+            if (($a['is_rescheduled'] ?? 0) !== ($b['is_rescheduled'] ?? 0)) {
+                return ($b['is_rescheduled'] ?? 0) <=> ($a['is_rescheduled'] ?? 0);
+            }
             if ($a['sort_ts'] !== $b['sort_ts']) {
                 return $b['sort_ts'] <=> $a['sort_ts'];
+            }
+            if (($a['resched_sched'] ?? 0) !== ($b['resched_sched'] ?? 0)) {
+                return ($b['resched_sched'] ?? 0) <=> ($a['resched_sched'] ?? 0);
             }
             return $b['numeric_id'] <=> $a['numeric_id'];
         });

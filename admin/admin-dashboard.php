@@ -63,6 +63,22 @@ function dash_render_class_type(array $b): string
     return dash_e(ucfirst(strtolower($rawType)));
 }
 
+function dash_render_date_cell(array $b): string
+{
+    $html      = (string) ($b['date_table'] ?? '');
+    $rawFlag   = $b['is_rescheduled'] ?? false;
+    $isResched = ($rawFlag === true || $rawFlag === 't' || $rawFlag === 'true' || $rawFlag === 1 || $rawFlag === '1');
+
+    if ($isResched && strpos($html, 'rescheduled-tag') === false) {
+        $origTitle = !empty($b['original_date_label'])
+            ? ' title="Initial booking: ' . dash_e((string) $b['original_date_label']) . '"'
+            : '';
+        $html .= '<br><span class="rescheduled-tag"' . $origTitle . '>&#8635; Rescheduled</span>';
+    }
+
+    return $html;
+}
+
 $kpi = $dashboardData['kpi'];
 $kpiCards = [
     'total_user' => [
@@ -214,7 +230,7 @@ $kpiCards = [
                             <td><?= dash_e($b['name']) ?></td>
                             <td><?= dash_e($b['class_name']) ?><br><?= dash_e($b['level']) ?></td>
                             <td class="js-class-type-cell"><?= dash_render_class_type($b) ?></td>
-                            <td><?= $b['date_table'] ?></td>
+                            <td><?= dash_render_date_cell($b) ?></td>
                             <td><?= dash_e($b['medical']) ?></td>
                             <td>
                                 <button type="button"

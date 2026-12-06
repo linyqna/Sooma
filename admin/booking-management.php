@@ -63,6 +63,22 @@ function book_render_class_type(array $b): string
     return book_e(ucfirst(strtolower($rawType)));
 }
 
+function book_render_date_cell(array $b): string
+{
+    $html      = (string) ($b['date_table'] ?? '');
+    $rawFlag   = $b['is_rescheduled'] ?? false;
+    $isResched = ($rawFlag === true || $rawFlag === 't' || $rawFlag === 'true' || $rawFlag === 1 || $rawFlag === '1');
+
+    if ($isResched && strpos($html, 'rescheduled-tag') === false) {
+        $origTitle = !empty($b['original_date_label'])
+            ? ' title="Initial booking: ' . book_e((string) $b['original_date_label']) . '"'
+            : '';
+        $html .= '<br><span class="rescheduled-tag"' . $origTitle . '>&#8635; Rescheduled</span>';
+    }
+
+    return $html;
+}
+
 $bkpi = $dashboardData['booking_kpi'];
 $bookingCards = [
     'total_bookings' => [
@@ -197,7 +213,7 @@ $bookingsList = (array) $dashboardData['bookings'];
                             <td><?= book_e($b['name']) ?></td>
                             <td><?= book_e($b['class_name']) ?><br><?= book_e($b['level']) ?></td>
                             <td class="js-class-type-cell"><?= book_render_class_type($b) ?></td>
-                            <td><?= $b['date_table'] ?></td>
+                            <td><?= book_render_date_cell($b) ?></td>
                             <td><?= book_e($b['medical']) ?></td>
                             <td>
                                 <button type="button"

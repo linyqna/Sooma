@@ -85,6 +85,16 @@
         return escapeHtml(rawType.charAt(0).toUpperCase() + rawType.slice(1).toLowerCase());
     }
 
+    function renderDateCell(b) {
+        var html = String((b && b.date_table) || '');
+        var isResched = Boolean(b && (b.is_rescheduled === true || b.is_rescheduled === 't' || b.is_rescheduled === 1));
+        if (isResched && html.indexOf('rescheduled-tag') === -1) {
+            var origTitle = b.original_date_label ? ' title="Initial booking: ' + escapeHtml(b.original_date_label) + '"' : '';
+            html += '<br><span class="rescheduled-tag"' + origTitle + '>&#8635; Rescheduled</span>';
+        }
+        return html;
+    }
+
     function formatIsoDate(iso) {
         var p = (iso || '').split('-');
         if (p.length !== 3) return iso;
@@ -786,7 +796,7 @@
                 '<td>' + escapeHtml(b.name) + '</td>' +
                 '<td>' + escapeHtml(b.class_name) + '<br>' + escapeHtml(b.level) + '</td>' +
                 '<td class="js-class-type-cell">' + renderClassTypeCell(b) + '</td>' +
-                '<td>' + (b.date_table || '') + '</td>' +
+                '<td>' + renderDateCell(b) + '</td>' +
                 '<td>' + escapeHtml(b.medical) + '</td>' +
                 '<td><button type="button" class="status-badge status-badge--' + escapeHtml(b.status) + ' js-open-receipt" data-id="' + escapeHtml(b.id) + '" aria-haspopup="dialog">' + escapeHtml(badgeLabel) + '</button></td>' +
                 '<td><div class="row-actions">' +

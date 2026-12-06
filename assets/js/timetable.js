@@ -7,6 +7,19 @@ document.addEventListener("DOMContentLoaded", () => {
   const prevWeekBtn = document.getElementById("previousWeek");
   const nextWeekBtn = document.getElementById("nextWeek");
 
+  const ttMode = window.TIMETABLE_MODE || {};
+  const isRescheduleMode = Boolean(ttMode.isReschedule && ttMode.bookingId);
+  const currentScheduleId = Number(ttMode.currentScheduleId || 0);
+  const requiredAttendees = Math.max(1, Number(ttMode.attendeeCount || 1));
+
+  const reschedModal = document.getElementById("rescheduleConfirmModal");
+  const reschedNewClass = document.getElementById("reschedNewClass");
+  const reschedNewCoach = document.getElementById("reschedNewCoach");
+  const reschedNewDateTime = document.getElementById("reschedNewDateTime");
+  const btnCancelReschedModal = document.getElementById("btnCancelReschedModal");
+  const btnConfirmReschedModal = document.getElementById("btnConfirmReschedModal");
+  let pendingRescheduleItem = null;
+
   const filters = {
     className: document.getElementById("classFilter"),
     level: document.getElementById("levelFilter"),
@@ -63,6 +76,114 @@ document.addEventListener("DOMContentLoaded", () => {
       year: "numeric",
     });
 
+  const formatModalDate = (dateStr) => {
+    const d = parseLocalDate(dateStr);
+    return d.toLocaleDateString("en-GB", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    });
+  };
+
+  function closeRescheduleModal() {
+    pendingRescheduleItem = null;
+    if (!reschedModal) return;
+    reschedModal.hidden = true;
+    reschedModal.setAttribute("aria-hidden", "true");
+  }
+
+  async function submitReschedule(targetItem) {
+    if (!targetItem) return;
+
+    const endpoint = ttMode.endpoint || "../assets/api/reschedule.php"
+    const fd = new FormData();
+    fd.append("booking_id", String(ttMode.bookingId));
+    fd.append("new_schedule_id", String(targetItem.scheduleId));
+    fd.append("schedule_id", String(targetItem.scheduleId));
+    fd.append("csrf", String(ttMode.csrf || ""));
+    fd.append("csrf_token", String(ttMode.csrf || ""));
+
+    if (btnConfirmReschedModal) {
+      btnConfirmReschedModal.disabled = true;
+      btnConfirmReschedModal.textContent = "Updating...";
+    }
+
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        body: fd,
+        credentials: "same-origin",
+      });
+      const rawText = await res.text();
+      let data = {};
+      try {
+        data = JSON.parse(rawText);
+      } catch (e) {
+        throw new Error("Server returned non-JSON: " + rawText.slice(0, 250));
+      }
+
+      if (data.success === true || data.status === "ok") {
+        window.location.href = data.redirect || "profile-schedule.php?rescheduled=1";
+        return;
+      }
+
+      alert(data.message || "Unable to reschedule this booking. Please try another schedule.");
+    } catch (err) {
+      console.error("Reschedule failed:", err);
+      alert(err.message || "Connection error while updating schedule. Please try again.");
+    } finally {
+      if (btnConfirmReschedModal) {
+        btnConfirmReschedModal.disabled = false;
+        btnConfirmReschedModal.textContent = "Confirm Reschedule";
+      }
+    }
+  }
+
+  function openRescheduleModal(item) {
+    if (!reschedModal) {
+      const ok = window.confirm(
+        `Move booking ${ttMode.bookingCode || ""} to ${item.category} ${item.level} with ${item.instructor} on ${formatModalDate(item.date)} (${timeText(item.start)} - ${timeText(item.end)} WIB)?`
+      );
+      if (ok) submitReschedule(item);
+      return;
+    }
+
+    pendingRescheduleItem = item;
+    if (reschedNewClass) {
+      reschedNewClass.textContent = `${item.category} ${item.level}`.trim();
+    }
+    if (reschedNewCoach) {
+      reschedNewCoach.textContent = `Coach ${item.instructor}`;
+    }
+    if (reschedNewDateTime) {
+      reschedNewDateTime.textContent = `${formatModalDate(item.date)} • ${timeText(item.start)} - ${timeText(item.end)} WIB`;
+    }
+
+    reschedModal.hidden = false;
+    reschedModal.setAttribute("aria-hidden", "false");
+  }
+
+  if (btnCancelReschedModal) {
+    btnCancelReschedModal.addEventListener("click", closeRescheduleModal);
+  }
+  if (btnConfirmReschedModal) {
+    btnConfirmReschedModal.addEventListener("click", () => {
+      if (pendingRescheduleItem) {
+        submitReschedule(pendingRescheduleItem);
+      }
+    });
+  }
+  if (reschedModal) {
+    reschedModal.addEventListener("click", (e) => {
+      if (e.target === reschedModal) closeRescheduleModal();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !reschedModal.hidden) {
+        closeRescheduleModal();
+      }
+    });
+  }
+
   async function loadTimetableSchedules() {
     try {
       const res = await fetch("../admin/booking-schedule.php?public=1");
@@ -90,6 +211,27 @@ document.addEventListener("DOMContentLoaded", () => {
     } catch (err) {
       console.error("Failed to load timetable schedules:", err);
     }
+
+    if (isRescheduleMode && currentScheduleId > 0) {
+      const currentItem = schedules.find(
+        (s) => Number(s.scheduleId) === currentScheduleId
+      );
+      if (currentItem && currentItem.date) {
+        const schedDay = parseLocalDate(currentItem.date);
+        const todayStart = getTodayStart();
+        if (schedDay >= todayStart) {
+          weekStartDate = new Date(todayStart);
+          while (true) {
+            const weekEnd = new Date(weekStartDate);
+            weekEnd.setDate(weekEnd.getDate() + 7);
+            if (schedDay < weekEnd) break;
+            weekStartDate = weekEnd;
+          }
+          selectedDate = new Date(schedDay);
+        }
+      }
+    }
+
     renderDates();
     renderSchedules();
   }
@@ -177,7 +319,8 @@ document.addEventListener("DOMContentLoaded", () => {
       };
     }
 
-    if (item.slot >= item.capacity) {
+    const neededSpots = isRescheduleMode ? requiredAttendees : 1;
+    if (item.slot >= item.capacity || item.capacity - item.slot < neededSpots) {
       return {
         mode: "full",
       };
@@ -234,12 +377,26 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       dayItems.forEach((item) => {
+        const isCurrentRescheduleSlot = Boolean(
+          isRescheduleMode &&
+          currentScheduleId > 0 &&
+          Number(item.scheduleId) === currentScheduleId
+        );
+
         const state = getScheduleBookingState(item, now, todayStart);
         const card = document.createElement("article");
-        card.className = "schedule-card";
+        card.className =
+          "schedule-card" +
+          (isCurrentRescheduleSlot ? " schedule-card--current" : "");
+
+        const currentTagHtml = isCurrentRescheduleSlot
+          ? `<span class="schedule-current-tag">&#8635; Current Schedule</span>`
+          : "";
 
         let actionHtml = "";
-        if (state.mode === "upcoming") {
+        if (isCurrentRescheduleSlot) {
+          actionHtml = `<button class="schedule-action current-slot" type="button" disabled aria-disabled="true">Current Schedule</button>`;
+        } else if (state.mode === "upcoming") {
           const dayUnit = state.daysUntilOpen === 1 ? "day" : "days";
           actionHtml = `
             <div class="schedule-upcoming-note">
@@ -255,7 +412,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         card.innerHTML = `
-          <div class="schedule-time"><span>${timeText(item.start)} -</span><span>${timeText(item.end)} WIB</span></div>
+          <div class="schedule-time"><span>${timeText(item.start)} -</span><span>${timeText(item.end)} WIB</span>${currentTagHtml}</div>
           ${[
             ["Coach", item.instructor],
             ["Class", item.className],
@@ -270,7 +427,7 @@ document.addEventListener("DOMContentLoaded", () => {
             .join("")}
           ${actionHtml}`;
 
-        if (state.mode === "bookable") {
+        if (!isCurrentRescheduleSlot && state.mode === "bookable") {
           const actionBtn = card.querySelector("button");
           const slotValueEl = card.querySelector(
             ".schedule-detail:last-of-type span:last-child",
@@ -291,6 +448,11 @@ document.addEventListener("DOMContentLoaded", () => {
               alert(
                 "Booking for this class is closed because it starts in less than 24 hours.",
               );
+              return;
+            }
+
+            if (isRescheduleMode) {
+              openRescheduleModal(item);
               return;
             }
 

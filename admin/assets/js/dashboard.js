@@ -85,6 +85,16 @@
         return escapeHtml(rawType.charAt(0).toUpperCase() + rawType.slice(1).toLowerCase());
     }
 
+    function renderDateCell(b) {
+        var html = String((b && b.date_table) || '');
+        var isResched = Boolean(b && (b.is_rescheduled === true || b.is_rescheduled === 't' || b.is_rescheduled === 1));
+        if (isResched && html.indexOf('rescheduled-tag') === -1) {
+            var origTitle = b.original_date_label ? ' title="Initial booking: ' + escapeHtml(b.original_date_label) + '"' : '';
+            html += '<br><span class="rescheduled-tag"' + origTitle + '>&#8635; Rescheduled</span>';
+        }
+        return html;
+    }
+
     function formatRupiah(value) {
         return 'Rp ' + Math.round(value).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
     }
@@ -647,7 +657,7 @@
                     : 'Package Plan';
                 receiptEmpty.innerHTML =
                     '<span class="receipt-package-badge">' +
-                        '<i class="ph-fill ph-package" aria-hidden="true"></i> Paid with Package Plan' +
+                    '<i class="ph-fill ph-package" aria-hidden="true"></i> Paid with Package Plan' +
                     '</span>' +
                     '<strong class="receipt-package-title">' + pkgTitle + '</strong>' +
                     '<span class="receipt-package-desc">1 session has been deducted from the customer\'s active package. No transfer receipt upload is required.</span>';
@@ -990,7 +1000,7 @@
                 '<td>' + escapeHtml(b.name) + '</td>' +
                 '<td>' + escapeHtml(b.class_name) + '<br>' + escapeHtml(b.level) + '</td>' +
                 '<td class="js-class-type-cell">' + renderClassTypeCell(b) + '</td>' +
-                '<td>' + (b.date_table || '') + '</td>' +
+                '<td>' + renderDateCell(b) + '</td>' +
                 '<td>' + escapeHtml(b.medical) + '</td>' +
                 '<td><button type="button" class="status-badge status-badge--' + escapeHtml(b.status) + ' js-open-receipt" data-id="' + escapeHtml(b.id) + '" aria-haspopup="dialog">' + escapeHtml(badgeLabel) + '</button></td>' +
                 '<td><div class="row-actions">' +
