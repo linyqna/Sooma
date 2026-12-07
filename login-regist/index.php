@@ -3,6 +3,22 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 require_once __DIR__ . '/connection.php';
+require_once __DIR__ . '/auth/remember-me.php';
+
+if (!isset($_GET['code']) && sw_check_remember_me($pdo)) {
+    $loggedRole = strtolower(trim($_SESSION['role'] ?? ''));
+    switch ($loggedRole) {
+        case 'admin':
+            header('Location: ../admin/admin-dashboard.php');
+            exit;
+        case 'instructor':
+            header('Location: ../instructors/instructor.php');
+            exit;
+        case 'customer':
+            header('Location: ../customer/homepage.php');
+            exit;
+    }
+}
 
 $googleLoginUrl = $googleClientId !== ''
     ? 'https://accounts.google.com/o/oauth2/v2/auth?' . http_build_query([
@@ -425,6 +441,11 @@ require dirname(__DIR__) . '/includes/header.php';
                     <p id="error-terms" class="field-feedback terms-feedback <?= !empty($registerErrors['terms']) ? 'is-error' : 'is-hidden' ?>">
                         <?= htmlspecialchars($registerErrors['terms'] ?? '', ENT_QUOTES, 'UTF-8') ?>
                     </p>
+
+                    <label class="check-row" style="margin: -10px 0 24px;">
+                        <input id="register-remember" type="checkbox" name="remember">
+                        <span>Remember me for 30 days</span>
+                    </label>
 
                     <button id="register-submit-btn" class="primary-button" type="submit">
                         Sign up

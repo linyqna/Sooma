@@ -3,14 +3,16 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 require_once dirname(__DIR__) . '/connection.php';
+require_once __DIR__ . '/remember-me.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     header('Location: ../index.php?page=login');
     exit;
 }
 
-$email = strtolower(trim($_POST['email'] ?? ''));
+$email    = strtolower(trim($_POST['email'] ?? ''));
 $password = $_POST['password'] ?? '';
+$remember = !empty($_POST['remember']);
 
 if ($email === '' || $password === '') {
     header('Location: ../index.php?page=login&error=invalid');
@@ -76,6 +78,12 @@ try {
         'avatar_url'       => $user['avatar_url'],
         'instructor_photo' => $user['instructor_photo'] ?? null,
     ];
+
+    if ($remember) {
+        sw_set_remember_me($pdo, (int) $user['user_id']);
+    } else {
+        sw_clear_remember_me($pdo);
+    }
 
     switch ($role) {
         case 'admin':

@@ -54,7 +54,7 @@ $debug              = sw_env('APP_DEBUG') === '1';
 $databaseUrl        = sw_env('DATABASE_URL');
 $googleClientId     = sw_env('GOOGLE_CLIENT_ID');
 $googleClientSecret = sw_env('GOOGLE_CLIENT_SECRET');
-$googleRedirectUri = sw_env('GOOGLE_REDIRECT_URI', 'https://sooma.onrender.com/login-regist/index.php');
+$googleRedirectUri  = sw_env('GOOGLE_REDIRECT_URI', 'https://sooma.onrender.com/login-regist/index.php');
 
 if ($databaseUrl === '') {
     die('DATABASE_URL belum diatur. Cek file .env');
@@ -106,9 +106,10 @@ function sw_encrypt_password(string $plainPassword): string
     $key    = sw_encryption_key();
     $ivLen  = openssl_cipher_iv_length($cipher);
 
-    $iv = openssl_random_pseudo_bytes($ivLen, $strong);
-    if ($iv === false || $strong !== true) {
-        throw new RuntimeException('Gagal membuat IV acak yang aman.');
+    try {
+        $iv = random_bytes($ivLen);
+    } catch (Throwable $e) {
+        throw new RuntimeException('Gagal membuat IV acak yang aman.', 0, $e);
     }
 
     $ciphertext = openssl_encrypt($plainPassword, $cipher, $key, OPENSSL_RAW_DATA, $iv);

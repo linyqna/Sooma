@@ -1,13 +1,15 @@
 <?php
 session_start();
 require_once dirname(__DIR__) . '/connection.php';
+require_once __DIR__ . '/remember-me.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     header('Location: ../index.php?page=register');
     exit;
 }
 
-function normalizePhoneNumber(string $raw): string {
+function normalizePhoneNumber(string $raw): string
+{
     $clean = preg_replace('/[\s\-\(\)]+/', '', $raw);
     if (str_starts_with($clean, '+62')) {
         return '0' . substr($clean, 3);
@@ -18,7 +20,8 @@ function normalizePhoneNumber(string $raw): string {
     return $clean;
 }
 
-function isRealEmailDomain(string $email): bool {
+function isRealEmailDomain(string $email): bool
+{
     $atPos = strrpos($email, '@');
     if ($atPos === false) {
         return false;
@@ -30,9 +33,15 @@ function isRealEmailDomain(string $email): bool {
     }
 
     $blockedDomains = [
-        'example.com', 'example.org', 'example.net',
-        'test.com', 'invalid.com', 'mailinator.com',
-        'tempmail.com', '10minutemail.com', 'guerrillamail.com'
+        'example.com',
+        'example.org',
+        'example.net',
+        'test.com',
+        'invalid.com',
+        'mailinator.com',
+        'tempmail.com',
+        '10minutemail.com',
+        'guerrillamail.com'
     ];
     if (in_array($domain, $blockedDomains, true)) {
         return false;
@@ -51,15 +60,14 @@ $rawPhone        = trim($_POST['phone'] ?? '');
 $password        = $_POST['password'] ?? '';
 $passwordConfirm = $_POST['password_confirm'] ?? '';
 $terms           = $_POST['terms'] ?? '';
+$remember        = !empty($_POST['remember']);
 
 $errors = [];
 
-// 1. Validasi Nama
 if ($name === '') {
     $errors['full_name'] = 'Full name is required.';
 }
 
-// 2. Validasi Format Email & Keaslian Domain Email
 if ($email === '') {
     $errors['email'] = 'Email is required.';
 } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
@@ -192,9 +200,36 @@ try {
     $pdo->commit();
 
     unset($_SESSION['register_errors'], $_SESSION['register_old']);
+
+    if ($remember) {
+        session_regenerate_id(true);
+
+        $_SESSION['user_id'] = $userId;
+        $_SESSION['name']    = $name;
+        $_SESSION['email']   = $email;
+        $_SESSION['phone']   = $normalizedPhone;
+        $_SESSION['role']    = 'customer';
+
+        $_SESSION['user'] = [
+            'id'               => $userId,
+            'user_id'          => $userId,
+            'full_name'        => $name,
+            'name'             => $name,
+            'email'            => $email,
+            'phone'            => $normalizedPhone,
+            'phone_number'     => $normalizedPhone,
+            'role'             => 'customer',
+            'avatar_url'       => null,
+            'instructor_photo' => null,
+        ];
+
+        sw_set_remember_me($pdo, (int) $userId);
+        header('Location: ../../customer/homepage.php');
+        exit;
+    }
+
     header('Location: ../index.php?page=login&success=registered');
     exit;
-
 } catch (PDOException $e) {
     if ($pdo->inTransaction()) {
         $pdo->rollBack();
@@ -216,10 +251,6 @@ try {
         header('Location: ../index.php?page=register&error=validation');
         exit;
     }
-
-    header('Location: ../index.php?page=register&error=server');
-    exit;
-
 } catch (Throwable $e) {
     if ($pdo->inTransaction()) {
         $pdo->rollBack();

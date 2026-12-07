@@ -225,25 +225,40 @@ body {
     color: #3f3c3b;
     font-size: 12px;
     line-height: 1.6;
+    cursor: pointer;
 }
 
 .check-row input {
     appearance: none;
+    -webkit-appearance: none;
     flex: 0 0 21px;
     width: 21px;
     height: 21px;
     margin: 0;
     border: 1px solid var(--border);
     border-radius: 6px;
-    background: #fff;
+    background-color: #fff;
     cursor: pointer;
-    transition: background .2s, border-color .2s;
+    transition: background-color .2s, border-color .2s, box-shadow .2s;
+}
+
+.check-row input:hover {
+    border-color: var(--sage);
+}
+
+.check-row input:focus-visible {
+    outline: none;
+    border-color: var(--sage);
+    box-shadow: 0 0 0 3px rgba(163, 178, 161, 0.28);
 }
 
 .check-row input:checked {
-    background: var(--sage);
+    background-color: var(--sage);
     border-color: var(--sage);
-    box-shadow: inset 0 0 0 4px #fff;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M3.5 8.3L6.5 11.3L12.5 4.7' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 14px 14px;
 }
 
 .forgot-link,
@@ -456,7 +471,6 @@ body {
     display: none;
 }
 
-/* === Forgot Password & Set New Password Adjustments === */
 .forgot-content .subtitle,
 .reset-content .subtitle {
     margin-bottom: 32px;
