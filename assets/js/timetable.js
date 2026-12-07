@@ -3,7 +3,6 @@ document.addEventListener("DOMContentLoaded", () => {
   const monthLabel = document.getElementById("monthLabel");
   const scheduleList = document.getElementById("scheduleList");
   const dateStrip = document.querySelector(".date-strip");
-  const timetableCalendar = document.querySelector(".timetable-calendar");
   const prevWeekBtn = document.getElementById("previousWeek");
   const nextWeekBtn = document.getElementById("nextWeek");
 
@@ -28,14 +27,72 @@ document.addEventListener("DOMContentLoaded", () => {
 
   let schedules = [];
 
+  const MS_PER_DAY = 1000 * 60 * 60 * 24;
+  const JAKARTA_TZ = "Asia/Jakarta";
+  const jakartaDateFormatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone: JAKARTA_TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+
   const getTodayStart = () => {
-    const d = new Date();
-    d.setHours(0, 0, 0, 0);
-    return d;
+    const parts = jakartaDateFormatter.formatToParts(new Date());
+    const pick = (type) => Number(parts.find((p) => p.type === type).value);
+    return new Date(pick("year"), pick("month") - 1, pick("day"));
+  };
+
+  const getDayDiff = (date, todayStart = getTodayStart()) => {
+    const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    return Math.round((d.getTime() - todayStart.getTime()) / MS_PER_DAY);
+  };
+
+  const isBookableDayDiff = (diffDays) => diffDays >= 1 && diffDays <= 3;
+
+  const prefersReducedMotion = () =>
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const getVisibleDayCount = () => {
+    if (window.matchMedia("(max-width: 360px)").matches) return 3;
+    if (window.matchMedia("(max-width: 600px)").matches) return 4;
+    if (window.matchMedia("(max-width: 900px)").matches) return 5;
+    return 7;
+  };
+
+  let visibleDays = getVisibleDayCount();
+
+  const applyVisibleDays = () => {
+    dateList.style.setProperty("--tt-visible-days", String(visibleDays));
   };
 
   let weekStartDate = getTodayStart();
   let selectedDate = new Date(weekStartDate);
+
+  function syncStickyOffsets() {
+    const root = document.body;
+    const header = document.querySelector(".site-header, .main-nav");
+    if (header) {
+      const position = window.getComputedStyle(header).position;
+      if (position === "fixed" || position === "sticky") {
+        const bottom = Math.ceil(header.getBoundingClientRect().bottom);
+        root.style.setProperty("--tt-header-bottom", `${bottom}px`);
+      }
+    }
+    if (dateStrip) {
+      const height = Math.ceil(dateStrip.getBoundingClientRect().height);
+      if (height > 0) root.style.setProperty("--tt-strip-h", `${height}px`);
+    }
+  }
+
+  let stickySyncQueued = false;
+  const queueStickySync = () => {
+    if (stickySyncQueued) return;
+    stickySyncQueued = true;
+    requestAnimationFrame(() => {
+      stickySyncQueued = false;
+      syncStickyOffsets();
+    });
+  };
 
   const pad = (n) => String(n).padStart(2, "0");
   const iso = (d) =>
@@ -223,7 +280,7 @@ document.addEventListener("DOMContentLoaded", () => {
           weekStartDate = new Date(todayStart);
           while (true) {
             const weekEnd = new Date(weekStartDate);
-            weekEnd.setDate(weekEnd.getDate() + 7);
+            weekEnd.setDate(weekEnd.getDate() + visibleDays);
             if (schedDay < weekEnd) break;
             weekStartDate = weekEnd;
           }
@@ -237,6 +294,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function renderDates() {
+    applyVisibleDays();
     dateList.innerHTML = "";
     monthLabel.textContent = monthText(weekStartDate);
 
@@ -248,14 +306,21 @@ document.addEventListener("DOMContentLoaded", () => {
       prevWeekBtn.style.cursor = isAtCurrentWeek ? "not-allowed" : "pointer";
     }
 
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < visibleDays; i++) {
       const date = new Date(weekStartDate);
       date.setDate(weekStartDate.getDate() + i);
+
+      const diffDays = getDayDiff(date, todayStart);
+      const bookableClass = isBookableDayDiff(diffDays)
+        ? " is-bookable"
+        : " is-unbookable";
 
       const button = document.createElement("button");
       button.type = "button";
       button.className =
-        "date-card" + (iso(date) === iso(selectedDate) ? " selected" : "");
+        "date-card" +
+        bookableClass +
+        (iso(date) === iso(selectedDate) ? " selected" : "");
       button.setAttribute(
         "aria-pressed",
         iso(date) === iso(selectedDate) ? "true" : "false",
@@ -270,11 +335,13 @@ document.addEventListener("DOMContentLoaded", () => {
         selectedDate = new Date(date);
         renderDates();
         renderSchedules();
-        moveDateStripToSelectedDay(true);
+        scrollToSelectedDay();
       });
 
       dateList.appendChild(button);
     }
+
+    queueStickySync();
   }
 
   function buildBookingUrl(item) {
@@ -300,10 +367,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const msUntilStart = startDateTime.getTime() - now.getTime();
     const hoursUntilStart = msUntilStart / (1000 * 60 * 60);
 
-    const scheduleDay = parseLocalDate(item.date);
-    const dayDiff = Math.round(
-      (scheduleDay.getTime() - todayStart.getTime()) / (1000 * 60 * 60 * 24),
-    );
+    const dayDiff = getDayDiff(parseLocalDate(item.date), todayStart);
 
     if (dayDiff > 3) {
       const daysUntilOpen = dayDiff - 3;
@@ -332,18 +396,11 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function renderSchedules() {
-    if (
-      dateStrip &&
-      timetableCalendar &&
-      dateStrip.parentElement !== timetableCalendar
-    ) {
-      timetableCalendar.appendChild(dateStrip);
-    }
     scheduleList.innerHTML = "";
     const now = new Date();
     const todayStart = getTodayStart();
 
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < visibleDays; i++) {
       const date = new Date(weekStartDate);
       date.setDate(weekStartDate.getDate() + i);
       const dayItems = schedules
@@ -436,7 +493,6 @@ document.addEventListener("DOMContentLoaded", () => {
           actionBtn.addEventListener("click", async () => {
             if (actionBtn.disabled) return;
 
-            // Cek ulang batas 24 jam tepat sebelum klik diproses
             const currentHoursLeft =
               (getStartDateTime(item).getTime() - Date.now()) / (1000 * 60 * 60);
             if (currentHoursLeft <= 24) {
@@ -539,72 +595,28 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  function moveDateStripToSelectedDay(animate = true) {
-    const targetSection = scheduleList.querySelector(
+  function scrollToSelectedDay() {
+    const target = scheduleList.querySelector(
       `[data-date="${iso(selectedDate)}"]`,
     );
-    if (!dateStrip || !targetSection) return;
+    if (!target) return;
 
-    const firstRect = dateStrip.getBoundingClientRect();
-    targetSection.insertBefore(
-      dateStrip,
-      targetSection.querySelector(".schedule-day-heading"),
-    );
-    dateStrip.classList.add("date-strip--moved");
+    syncStickyOffsets();
 
-    const lastRect = dateStrip.getBoundingClientRect();
+    const style = window.getComputedStyle(target);
+    const marginTop = parseFloat(style.scrollMarginTop) || 0;
 
-    const fixedHeader = document.querySelector(".site-header, .main-nav");
-    let headerBottom = 0;
-
-    if (fixedHeader) {
-      const headerRect = fixedHeader.getBoundingClientRect();
-      const headerPosition = window.getComputedStyle(fixedHeader).position;
-
-      if (headerPosition === "fixed" || headerPosition === "sticky") {
-        headerBottom = headerRect.bottom;
-      }
+    let animOffsetY = 0;
+    if (style.transform && style.transform !== "none") {
+      animOffsetY = new DOMMatrixReadOnly(style.transform).m42 || 0;
     }
 
-    const headerGap = 24;
-    const visibleTop = headerBottom + headerGap;
-    const scrollTarget = Math.max(
-      0,
-      window.scrollY + lastRect.top - visibleTop,
-    );
+    const top =
+      window.scrollY + target.getBoundingClientRect().top - animOffsetY - marginTop;
 
     window.scrollTo({
-      top: scrollTarget,
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "auto"
-        : "smooth",
-    });
-
-    if (
-      !animate ||
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    ) {
-      dateStrip.style.transform = "";
-      dateStrip.style.transition = "";
-      return;
-    }
-
-    const deltaX = firstRect.left - lastRect.left;
-    const deltaY = firstRect.top - lastRect.top;
-    dateStrip.style.transition = "none";
-    dateStrip.style.transform = `translate(${deltaX}px, ${deltaY}px)`;
-    dateStrip.getBoundingClientRect();
-
-    requestAnimationFrame(() => {
-      dateStrip.style.transition = "transform .7s cubic-bezier(.22,.8,.25,1)";
-      dateStrip.style.transform = "translate(0, 0)";
-    });
-
-    dateStrip.addEventListener("transitionend", function clearMove(event) {
-      if (event.propertyName !== "transform") return;
-      dateStrip.style.transition = "";
-      dateStrip.style.transform = "";
-      dateStrip.removeEventListener("transitionend", clearMove);
+      top: Math.max(0, top),
+      behavior: prefersReducedMotion() ? "auto" : "smooth",
     });
   }
 
@@ -612,47 +624,83 @@ document.addEventListener("DOMContentLoaded", () => {
     const todayStart = getTodayStart();
     if (weekStartDate.getTime() <= todayStart.getTime()) return;
 
-    weekStartDate.setDate(weekStartDate.getDate() - 7);
+    weekStartDate.setDate(weekStartDate.getDate() - visibleDays);
     if (weekStartDate.getTime() < todayStart.getTime()) {
       weekStartDate = new Date(todayStart);
     }
     selectedDate = new Date(weekStartDate);
     renderDates();
     renderSchedules();
-    moveDateStripToSelectedDay(true);
+    scrollToSelectedDay();
   });
 
   nextWeekBtn.addEventListener("click", () => {
-    weekStartDate.setDate(weekStartDate.getDate() + 7);
+    weekStartDate.setDate(weekStartDate.getDate() + visibleDays);
     selectedDate = new Date(weekStartDate);
     renderDates();
     renderSchedules();
-    moveDateStripToSelectedDay(true);
+    scrollToSelectedDay();
   });
 
   Object.values(filters).forEach((select) =>
     select.addEventListener("change", () => {
       renderSchedules();
-      moveDateStripToSelectedDay(false);
     }),
   );
 
+  function ensureSelectedDateVisible() {
+    const todayStart = getTodayStart();
+    const windowEnd = new Date(weekStartDate);
+    windowEnd.setDate(windowEnd.getDate() + visibleDays - 1);
+
+    if (selectedDate.getTime() < weekStartDate.getTime()) {
+      weekStartDate = new Date(selectedDate);
+    } else if (selectedDate.getTime() > windowEnd.getTime()) {
+      weekStartDate = new Date(selectedDate);
+      weekStartDate.setDate(weekStartDate.getDate() - (visibleDays - 1));
+    }
+
+    if (weekStartDate.getTime() < todayStart.getTime()) {
+      weekStartDate = new Date(todayStart);
+    }
+  }
+
+  function handleViewportChange() {
+    queueStickySync();
+
+    const nextCount = getVisibleDayCount();
+    if (nextCount === visibleDays) return;
+
+    visibleDays = nextCount;
+    ensureSelectedDateVisible();
+    renderDates();
+    renderSchedules();
+  }
+
+  window.addEventListener("resize", handleViewportChange);
+  window.addEventListener("orientationchange", handleViewportChange);
+  window.addEventListener("load", queueStickySync);
+  syncStickyOffsets();
+
   loadTimetableSchedules();
+
+  let lastTodayKey = iso(getTodayStart());
 
   setInterval(() => {
     const todayStart = getTodayStart();
+    const todayKey = iso(todayStart);
+    let needsDateRefresh = todayKey !== lastTodayKey;
+    lastTodayKey = todayKey;
+
     if (weekStartDate.getTime() < todayStart.getTime()) {
       weekStartDate = new Date(todayStart);
       if (selectedDate.getTime() < todayStart.getTime()) {
         selectedDate = new Date(todayStart);
       }
-      renderDates();
+      needsDateRefresh = true;
     }
-    const wasMoved =
-      dateStrip && dateStrip.classList.contains("date-strip--moved");
+
+    if (needsDateRefresh) renderDates();
     renderSchedules();
-    if (wasMoved) {
-      moveDateStripToSelectedDay(false);
-    }
   }, 30000);
 });
