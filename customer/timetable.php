@@ -126,7 +126,7 @@ $headerLogo = 'black';
 $basePath = '../assets/';
 require_once __DIR__ . '/../includes/header.php';
 ?>
-<link rel="stylesheet" href="../assets/css/timetable.css">
+<link rel="stylesheet" href="../assets/css/timetable.css?v=5">
 
 <main class="timetable-main">
   <section class="timetable-heading">
@@ -150,7 +150,7 @@ require_once __DIR__ . '/../includes/header.php';
     </section>
   <?php endif; ?>
 
-  <section class="timetable-calendar" aria-label="Choose a date">
+  <section class="timetable-calendar" aria-label="Calendar month">
     <div class="calendar-month-row">
       <h2 class="calendar-month-title">
         <img src="../assets/images/calendar.svg" alt="" class="calendar-icon">
@@ -162,12 +162,13 @@ require_once __DIR__ . '/../includes/header.php';
         </a>
       <?php endif; ?>
     </div>
-    <div class="date-strip">
-      <button class="date-nav-btn" id="previousWeek" type="button" aria-label="Previous week"><span class="chevron chevron-left"></span></button>
-      <div class="date-list" id="dateList"></div>
-      <button class="date-nav-btn" id="nextWeek" type="button" aria-label="Next week"><span class="chevron chevron-right"></span></button>
-    </div>
   </section>
+
+  <div class="date-strip" role="group" aria-label="Choose a date">
+    <button class="date-nav-btn" id="previousWeek" type="button" aria-label="Previous week"><span class="chevron chevron-left"></span></button>
+    <div class="date-list" id="dateList"></div>
+    <button class="date-nav-btn" id="nextWeek" type="button" aria-label="Next week"><span class="chevron chevron-right"></span></button>
+  </div>
 
   <section class="timetable-filters" aria-label="Filter classes">
     <select id="classFilter" aria-label="Class">
@@ -236,5 +237,5 @@ require_once __DIR__ . '/../includes/header.php';
       'endpoint'          => '../assets/api/reschedule.php',
   ], JSON_UNESCAPED_SLASHES) ?>;
 </script>
-<script src="../assets/js/timetable.js?v=3"></script>
+<script src="../assets/js/timetable.js?v=5"></script>
 <?php require_once __DIR__ . '/../includes/footer.php'; ?>

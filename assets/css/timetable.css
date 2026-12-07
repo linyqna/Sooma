@@ -4,9 +4,17 @@
   --tt-sage: #a3b2a1;
   --tt-blue: #cfe8ff;
   --tt-yellow: #ffdc9b;
+  --tt-lift: 7px;
+  --tt-header-bottom: 112px;
+  --tt-sticky-gap: 12px;
+  --tt-sticky-top: calc(var(--tt-header-bottom) + var(--tt-sticky-gap));
+  --tt-strip-h: 141px;
+  --tt-visible-days: 7;
+
   background: var(--tt-bg);
   color: var(--tt-ink);
   font-family: "Montserrat", sans-serif;
+  overflow-x: clip;
 }
 
 .timetable-main {
@@ -64,26 +72,28 @@
 }
 
 .date-strip {
+  position: sticky;
+  top: var(--tt-sticky-top);
+  z-index: 20;
+
   display: grid;
   grid-template-columns: 48px minmax(0, 1fr) 48px;
   align-items: center;
   gap: 12px;
   min-height: 132px;
-  padding: 12px 8px;
+  padding: calc(var(--tt-lift) + 8px) 8px 12px;
   border: 1px solid rgba(255, 255, 255, .75);
   border-radius: 24px;
-}
-
-.date-strip--moved {
-  position: relative;
-  z-index: 5;
-  width: 100%;
-  margin: 0 0 18px;
   background: var(--tt-bg);
 }
 
-.schedule-day>.date-strip {
-  flex: 0 0 auto;
+.date-strip::before {
+  content: "";
+  position: absolute;
+  inset: calc(var(--tt-sticky-gap) * -1) 0 0 0;
+  z-index: -1;
+  background: var(--tt-bg);
+  pointer-events: none;
 }
 
 .date-nav-btn {
@@ -115,7 +125,7 @@
 
 .date-list {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--tt-visible-days, 7), minmax(0, 1fr));
   gap: 16px;
 }
 
@@ -141,12 +151,16 @@
   will-change: transform;
 }
 
-.date-card:nth-child(1),
-.date-card:nth-child(4),
-.date-card:nth-child(5),
-.date-card:nth-child(6),
-.date-card:nth-child(7) {
+.date-card.is-bookable {
+  background: var(--tt-bg);
+  border-color: var(--tt-sage);
+  color: var(--tt-ink);
+}
+
+.date-card.is-unbookable {
   background: rgba(163, 178, 161, .55);
+  border-color: var(--tt-sage);
+  color: var(--tt-ink);
 }
 
 .date-card:hover {
@@ -154,12 +168,16 @@
 }
 
 .date-card.selected {
-  transform: translateY(-7px) scale(1.055);
+  transform: translateY(calc(var(--tt-lift) * -1)) scale(1.055);
   z-index: 3;
   border-color: #7f9180;
   background: var(--tt-sage);
   color: #fff;
   box-shadow: 0 5px 0 rgba(67, 53, 46, .24);
+}
+
+.date-card:not(.is-bookable).selected {
+  color: var(--tt-ink);
 }
 
 .date-card:focus-visible {
@@ -218,6 +236,7 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+  scroll-margin-top: calc(var(--tt-sticky-top) + var(--tt-strip-h) + 16px);
 }
 
 .schedule-day-heading {
@@ -236,11 +255,18 @@
 
 .schedule-card {
   display: grid;
-  grid-template-columns: 115px 1fr 1fr 1.35fr 1.1fr 1fr .8fr 130px;
+  grid-template-columns:
+    108px
+    minmax(0, 1fr)
+    minmax(0, 1fr)
+    minmax(0, 1.15fr)
+    minmax(0, .9fr)
+    minmax(0, .8fr)
+    160px;
   align-items: center;
-  gap: 24px;
-  min-height: 142px;
-  padding: 20px 28px;
+  gap: 20px;
+  min-height: 124px;
+  padding: 18px 28px;
   border: 1px solid #fff;
   border-radius: 14px;
   background: rgba(255, 255, 255, .18);
@@ -251,8 +277,8 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
-  min-height: 90px;
-  padding-right: 20px;
+  min-height: 80px;
+  padding-right: 16px;
   border-right: 1px solid #d8d4cc;
   font-size: 12px;
   line-height: 1.5;
@@ -262,7 +288,8 @@
 .schedule-detail {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  justify-content: center;
+  gap: 5px;
   min-width: 0;
   font-size: 12px;
   line-height: 1.4;
@@ -274,8 +301,10 @@
 
 .schedule-action {
   justify-self: end;
-  min-width: 120px;
+  width: 100%;
+  min-width: 152px;
   min-height: 48px;
+  white-space: nowrap;
   padding: 0 14px;
   border: 0;
   border-radius: 14px;
@@ -309,8 +338,9 @@
   }
 
   .schedule-card {
-    grid-template-columns: 100px repeat(3, minmax(0, 1fr));
-    gap: 20px;
+    grid-template-columns: 96px repeat(3, minmax(0, 1fr));
+    gap: 14px 20px;
+    padding: 18px 24px;
   }
 
   .schedule-time {
@@ -318,7 +348,17 @@
   }
 
   .schedule-action {
-    justify-self: start;
+    justify-self: stretch;
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+@media(max-width:900px) {
+  .timetable-page {
+    --tt-header-bottom: 88px;
+    --tt-sticky-gap: 10px;
+    --tt-visible-days: 5;
   }
 }
 
@@ -348,11 +388,8 @@
   .date-strip {
     grid-template-columns: 28px minmax(0, 1fr) 28px;
     gap: 4px;
-    padding: 8px 2px;
-  }
-
-  .date-strip--moved {
-    margin-bottom: 14px;
+    min-height: 0;
+    padding: calc(var(--tt-lift) + 6px) 2px 8px;
   }
 
   .date-nav-btn {
@@ -365,7 +402,6 @@
   }
 
   .date-list {
-    grid-template-columns: repeat(7, minmax(0, 1fr));
     gap: 4px;
   }
 
@@ -435,6 +471,22 @@
   }
 }
 
+@media(max-width:600px) {
+  .timetable-page {
+    --tt-visible-days: 4;
+  }
+
+  .date-list {
+    gap: 6px;
+  }
+}
+
+@media(max-width:360px) {
+  .timetable-page {
+    --tt-visible-days: 3;
+  }
+}
+
 .schedule-day-enter {
   animation: timetableDayEnter .38s ease both;
 }
@@ -467,7 +519,7 @@
 }
 
 .schedule-upcoming-note {
-  justify-self: end;
+  justify-self: stretch;
   text-align: center;
   color: var(--tt-ink);
   font-size: 13px;
@@ -481,8 +533,8 @@
 
 @media (max-width: 1100px) {
   .schedule-upcoming-note {
-    justify-self: start;
-    text-align: left;
+    justify-self: stretch;
+    text-align: center;
   }
 }
 
