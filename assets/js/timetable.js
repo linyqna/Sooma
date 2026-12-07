@@ -304,6 +304,16 @@ document.addEventListener("DOMContentLoaded", () => {
       prevWeekBtn.disabled = isAtCurrentWeek;
       prevWeekBtn.style.opacity = isAtCurrentWeek ? "0.35" : "1";
       prevWeekBtn.style.cursor = isAtCurrentWeek ? "not-allowed" : "pointer";
+      prevWeekBtn.setAttribute(
+        "aria-label",
+        visibleDays === 7 ? "Previous week" : `Previous ${visibleDays} days`,
+      );
+    }
+    if (nextWeekBtn) {
+      nextWeekBtn.setAttribute(
+        "aria-label",
+        visibleDays === 7 ? "Next week" : `Next ${visibleDays} days`,
+      );
     }
 
     for (let i = 0; i < visibleDays; i++) {

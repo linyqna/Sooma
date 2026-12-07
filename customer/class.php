@@ -14,7 +14,6 @@ function e(?string $value): string
     return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
 }
 
-// Menu navigasi (Header)
 $nav_items = [
     ['label' => 'Home',       'href' => 'index.php',     'key' => 'home'],
     ['label' => 'About Us',   'href' => 'about.php',     'key' => 'about'],
@@ -25,14 +24,12 @@ $nav_items = [
 ];
 $current_page = 'class';
 
-// Tab filter
 $tabs = [
     'all'     => 'All',
     'group'   => 'Group Classes',
     'private' => 'Private Classes',
 ];
 
-// Daftar kelas
 $classes = [
     [
         'slug'        => 'reformer-pilates',
@@ -110,8 +107,9 @@ $visible_classes = array_filter(
     <link rel="stylesheet" href="../assets/css/footer.css">
 </head>
 
-<body>
+<body class="<?= e($bodyClass) ?>">
     <?php require_once '../includes/header.php'; ?>
+
     <main class="page">
 
         <section class="page-head">
@@ -152,17 +150,18 @@ $visible_classes = array_filter(
 
                         <ul class="class-card__meta">
                             <li class="class-card__meta-item">
-                                <i class="ph ph-hourglass" alt="" width="44" height="44"></i>
+                                <i class="ph ph-hourglass" aria-hidden="true"></i>
                                 <span><?= e($class['duration']) ?></span>
                             </li>
                             <li class="class-card__meta-item">
-                                <i class="ph ph-align-bottom" alt="" width="44" height="44"></i>
+                                <i class="ph ph-align-bottom" aria-hidden="true"></i>
                                 <span><?= e($class['level']) ?></span>
                             </li>
                         </ul>
 
                         <p class="class-card__desc"><?= e($class['description']) ?></p>
-                        <a class="button button-sage" style="margin-top: 1rem;" href="class-detail.php?slug=<?= urlencode($class['slug']) ?>">
+
+                        <a class="button button-sage" href="class-detail.php?slug=<?= urlencode($class['slug']) ?>">
                             View More
                         </a>
                     </div>
@@ -171,7 +170,8 @@ $visible_classes = array_filter(
         </section>
 
     </main>
-    <?php require_once '../includes/footer.php'; ?>
 
+    <?php require_once '../includes/footer.php'; ?>
 </body>
+
 </html>
