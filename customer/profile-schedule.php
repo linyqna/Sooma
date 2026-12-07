@@ -18,7 +18,6 @@ $schedules = [];
 
 if ($userId && isset($pdo) && $pdo instanceof PDO) {
     try {
-        // Sinkronisasi otomatis status expired & completed di database
         syncUserBookingStatuses($pdo, (int) $userId);
 
         $pdo->exec("set search_path to sooma_wellness, public");
@@ -29,12 +28,14 @@ if ($userId && isset($pdo) && $pdo instanceof PDO) {
                 b.booking_status,
                 b.is_rescheduled,
                 mc.class_name,
-                cs.level,
-                cs.class_type,
-                u_coach.name as coach_name,
+                coalesce(cs_resched.level, cs.level) as level,
+                coalesce(cs_resched.class_type, cs.class_type) as class_type,
+                coalesce(u_coach_resched.name, u_coach.name) as coach_name,
                 coalesce(cs_resched.schedule_date, cs.schedule_date) as active_date,
                 coalesce(cs_resched.start_time, cs.start_time) as active_start_time,
                 coalesce(cs_resched.member_slot, cs.member_slot) as member_slot,
+                cs.schedule_date as original_date,
+                cs.start_time as original_start_time,
                 count(ba.attendee_id) as attendee_count
             from bookings b
             join customers c on b.customer_id = c.customer_id
@@ -43,6 +44,8 @@ if ($userId && isset($pdo) && $pdo instanceof PDO) {
             join instructors i on cs.instructor_id = i.instructor_id
             join users u_coach on i.user_id = u_coach.user_id
             left join class_schedules cs_resched on b.reschedule_schedule_id = cs_resched.schedule_id
+            left join instructors i_resched on cs_resched.instructor_id = i_resched.instructor_id
+            left join users u_coach_resched on i_resched.user_id = u_coach_resched.user_id
             left join booking_attendees ba on b.booking_id = ba.booking_id
             where c.user_id = :user_id
               and b.booking_status in ('confirmed', 'completed', 'cancelled')
@@ -51,8 +54,11 @@ if ($userId && isset($pdo) && $pdo instanceof PDO) {
                 b.booking_status,
                 b.is_rescheduled,
                 mc.class_name,
+                cs_resched.level,
                 cs.level,
+                cs_resched.class_type,
                 cs.class_type,
+                u_coach_resched.name,
                 u_coach.name,
                 cs_resched.schedule_date,
                 cs.schedule_date,
@@ -87,16 +93,26 @@ if ($userId && isset($pdo) && $pdo instanceof PDO) {
             $dateFormatted = !empty($r['active_date']) ? date('d M Y', strtotime((string) $r['active_date'])) : '-';
             $timeFormatted = !empty($r['active_start_time']) ? date('H.i', strtotime((string) $r['active_start_time'])) . ' WIB' : '';
             $dateLabel = trim($dateFormatted . ' ' . $timeFormatted);
+
+            $origDateFormatted = !empty($r['original_date']) ? date('d M Y', strtotime((string) $r['original_date'])) : '';
+            $origTimeFormatted = !empty($r['original_start_time']) ? date('H.i', strtotime((string) $r['original_start_time'])) . ' WIB' : '';
+            $origLabel = trim($origDateFormatted . ' ' . $origTimeFormatted);
+
             $countText = (int) ($r['attendee_count'] ?? 0) . ' / ' . (int) ($r['member_slot'] ?? 0);
+            $classType = trim((string) ($r['class_type'] ?? '')) ?: 'Public';
+            $isPrivate = strcasecmp($classType, 'private') === 0;
 
             $item = [
-                'id'          => (int) $r['booking_id'],
-                'date_time'   => $dateLabel,
-                'coach'       => $r['coach_name'] ?? '-',
-                'class_name'  => $classLabel,
-                'type'        => $r['class_type'] ?: 'Public',
-                'participant' => $countText,
-                'status'      => $tabStatus,
+                'id'             => (int) $r['booking_id'],
+                'date_time'      => $dateLabel,
+                'original_time'  => $origLabel,
+                'is_rescheduled' => !empty($r['is_rescheduled']) && $r['is_rescheduled'] !== 'f',
+                'coach'          => $r['coach_name'] ?? '-',
+                'class_name'     => $classLabel,
+                'type'           => $classType,
+                'is_private'     => $isPrivate,
+                'participant'    => $countText,
+                'status'         => $tabStatus,
             ];
 
             if ($result !== null) {
@@ -118,7 +134,6 @@ $profile_menu = [
     ['label' => 'My package',         'href' => 'profile-package.php',         'icon' => 'ph ph-package'],
     ['label' => 'My request',         'href' => 'profile-private-request.php', 'icon' => 'ph ph-paper-plane-tilt'],
 ];
-
 
 $tabs = [
     'upcoming' => 'Upcoming',
@@ -171,6 +186,7 @@ if (empty($_SESSION['csrf'])) {
 $current_page = '';
 $navbar_avatar = $user_avatar;
 $navbar_profile_href = 'profile.php';
+$rescheduledSuccess = isset($_GET['rescheduled']) && $_GET['rescheduled'] === '1';
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -219,6 +235,12 @@ $navbar_profile_href = 'profile.php';
 
         <div class="schedule-content">
 
+            <?php if ($rescheduledSuccess): ?>
+                <div class="schedule-flash" role="status">
+                    Schedule successfully updated. Your Booking ID and confirmed payment remain unchanged.
+                </div>
+            <?php endif; ?>
+
             <nav class="schedule-tabs" aria-label="Schedule filter">
                 <?php $i = 0;
                 foreach ($tabs as $key => $label): ?>
@@ -265,6 +287,9 @@ $navbar_profile_href = 'profile.php';
                                 <tr>
                                     <td>
                                         <?= e($date_part) ?><?php if ($time_part !== ''): ?><br><?= e($time_part) ?><?php endif; ?>
+                                        <?php if (!empty($row['is_rescheduled'])): ?>
+                                            <br><span class="rescheduled-tag" title="<?= !empty($row['original_time']) ? 'Initial booking: ' . e($row['original_time']) : 'Rescheduled' ?>">&#8635; Rescheduled</span>
+                                        <?php endif; ?>
                                     </td>
                                     <td><?= e($row['coach']) ?></td>
                                     <td><?= e($row['class_name']) ?></td>
@@ -278,9 +303,11 @@ $navbar_profile_href = 'profile.php';
                                                 <input type="hidden" name="id" value="<?= (int) $row['id'] ?>">
                                                 <input type="hidden" name="action" id="action-input-<?= (int) $row['id'] ?>" value="">
 
-                                                <button class="btn-reschedule" type="submit" onclick="document.getElementById('action-input-<?= (int) $row['id'] ?>').value='reschedule';">
-                                                    Reschedule
-                                                </button>
+                                                <?php if (empty($row['is_private'])): ?>
+                                                    <button class="btn-reschedule" type="submit" onclick="document.getElementById('action-input-<?= (int) $row['id'] ?>').value='reschedule';">
+                                                        Reschedule
+                                                    </button>
+                                                <?php endif; ?>
 
                                                 <button class="btn-cancel" type="button" onclick="confirmCancel('form-booking-<?= (int) $row['id'] ?>', 'action-input-<?= (int) $row['id'] ?>')">
                                                     Cancel

@@ -100,24 +100,29 @@ function sprIsPackageCompatible(array $pkg, string $targetCategory, string $targ
         return false;
     }
 
-    $pkgType = '';
-    if (!empty($pkg['pkg_class_type'])) {
+    $nameCombined = trim(implode(' ', array_filter([
+        (string) ($pkg['name'] ?? ''),
+        (string) ($pkg['type'] ?? ''),
+    ])));
+    $pkgType = sprNormalizeClassType($nameCombined);
+
+    if (!in_array($pkgType, ['private_group', 'private', 'group'], true) && !empty($pkg['pkg_class_type'])) {
         $pkgType = sprNormalizeClassType((string) $pkg['pkg_class_type']);
     }
+
     if ($pkgType === '') {
-        $combined = trim(implode(' ', array_filter([
-            (string) ($pkg['name'] ?? ''),
-            (string) ($pkg['category'] ?? ''),
-            (string) ($pkg['type'] ?? ''),
-        ])));
-        $pkgType = sprNormalizeClassType($combined);
-        if ($pkgType === '') {
-            $pkgType = 'group';
-        }
+        $pkgType = 'group';
     }
 
-    $targetType = $attendeeCount > 1 ? 'private_group' : 'private';
-    return $pkgType === 'all' || $pkgType === $targetType;
+    if ($pkgType === 'all') {
+        return true;
+    }
+
+    if ($attendeeCount > 1) {
+        return in_array($pkgType, ['private_group', 'group'], true);
+    }
+
+    return $pkgType === 'private';
 }
 
 function sprIsCoachAllowedForProgram(PDO $pdo, string $coachName, string $targetProgram): bool
@@ -127,26 +132,17 @@ function sprIsCoachAllowedForProgram(PDO $pdo, string $coachName, string $target
         return true;
     }
 
-    // Aturan studio: Grace khusus Reformer Pilates, sedangkan Alifa/Bintari/Ulung untuk Regular Yoga
-    if (str_contains($clean, 'grace')) {
-        return $targetProgram === 'reformer_pilates';
-    }
-    if (str_contains($clean, 'alifa') || str_contains($clean, 'bintari') || str_contains($clean, 'ulung')) {
-        return $targetProgram === 'regular_yoga';
-    }
-
-    // Fallback cek spesialisasi di tabel instructors jika ada coach baru
     try {
         $st = $pdo->prepare("
             select coalesce(
-                       nullif(trim(to_jsonb(i)->>'specialization'), ''),
-                       nullif(trim(to_jsonb(i)->>'specialty'), ''),
-                       nullif(trim(to_jsonb(i)->>'class_category'), ''),
+                       nullif(trim(i.specialization), ''),
+                       nullif(trim(i.title), ''),
                        ''
                    ) as spec
               from sooma_wellness.instructors i
               join sooma_wellness.users u on u.user_id = i.user_id
-             where lower(trim(u.name)) like '%' || :cname || '%'
+             where u.role_id = 2
+               and lower(trim(u.name)) like '%' || :cname || '%'
              limit 1
         ");
         $st->execute([':cname' => $clean]);
@@ -191,12 +187,14 @@ function sprValidateCoachAndAvailability(
 
     $st = $pdo->prepare("
         select i.instructor_id,
-               u.name as coach_name,
-               coalesce(nullif(trim(to_jsonb(i)->>'status'), ''), 'active') as status
+               u.name as coach_name
           from sooma_wellness.instructors i
           join sooma_wellness.users u on u.user_id = i.user_id
-         where lower(trim(u.name)) = lower(:exact_name)
-            or lower(trim(u.name)) like '%' || lower(:like_name) || '%'
+         where u.role_id = 2
+           and (
+               lower(trim(u.name)) = lower(:exact_name)
+               or lower(trim(u.name)) like '%' || lower(:like_name) || '%'
+           )
          order by
            case when lower(trim(u.name)) = lower(:exact_order) then 0 else 1 end,
            i.instructor_id asc
@@ -214,14 +212,6 @@ function sprValidateCoachAndAvailability(
             'ok'      => false,
             'status'  => 422,
             'message' => 'Selected coach (' . $clean . ') was not found in our instructor roster.',
-        ];
-    }
-
-    if (strtolower((string) $inst['status']) !== 'active') {
-        return [
-            'ok'      => false,
-            'status'  => 422,
-            'message' => 'Coach ' . $inst['coach_name'] . ' is currently unavailable.',
         ];
     }
 

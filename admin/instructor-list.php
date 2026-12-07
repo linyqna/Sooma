@@ -105,7 +105,7 @@ function il_render_card(array $i, string $basePath): void
     <?php
 }
 
-$titles = ['Yoga Teacher', 'Pilates Teacher'];
+$titles = ['Yoga Instructor', 'Pilates Instructor'];
 
 $statuses = [
     'active-full' => 'Active (Full-time)',

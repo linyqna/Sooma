@@ -48,11 +48,24 @@
 
     function isPrivateAccepted(b) {
         if (!b) return false;
+        var idStr = String(b.id || '');
+        var isPrivateReq = Boolean(b.is_private_request) || idStr.indexOf('req-') === 0;
         var reqStatus = String(b.private_status || b.booking_status || b.request_status || b.approval_status || '').trim().toLowerCase();
-        if (reqStatus === 'accepted' || reqStatus === 'approved' || reqStatus === 'confirmed' || reqStatus === 'completed') {
+
+        if (
+            reqStatus === 'accepted' ||
+            reqStatus === 'approved' ||
+            reqStatus === 'confirmed' ||
+            reqStatus === 'completed' ||
+            reqStatus === 'waiting_payment' ||
+            reqStatus === 'waiting_verification'
+        ) {
             return true;
         }
         if (b.is_accepted || b.private_accepted) {
+            return true;
+        }
+        if (!isPrivateReq && idStr !== '') {
             return true;
         }
         return String(b.status || '').trim().toLowerCase() === 'confirmed';
@@ -70,6 +83,16 @@
                 '</span>';
         }
         return escapeHtml(rawType.charAt(0).toUpperCase() + rawType.slice(1).toLowerCase());
+    }
+
+    function renderDateCell(b) {
+        var html = String((b && b.date_table) || '');
+        var isResched = Boolean(b && (b.is_rescheduled === true || b.is_rescheduled === 't' || b.is_rescheduled === 1));
+        if (isResched && html.indexOf('rescheduled-tag') === -1) {
+            var origTitle = b.original_date_label ? ' title="Initial booking: ' + escapeHtml(b.original_date_label) + '"' : '';
+            html += '<br><span class="rescheduled-tag"' + origTitle + '>&#8635; Rescheduled</span>';
+        }
+        return html;
     }
 
     function formatRupiah(value) {
@@ -587,6 +610,7 @@
     var receiptImg = $('receiptImage');
     var receiptEmpty = $('receiptEmpty');
     var receiptNote = $('receiptNote');
+    var categoryInput = $('rejectionCategory');
     var reasonInput = $('rejectionReason');
     var reasonError = $('rejectionError');
     var btnReject = $('btnReject');
@@ -602,14 +626,44 @@
         );
     }
 
-    function showReceiptEmpty(message) {
+    function isPackagePaymentItem(item) {
+        if (!item) return false;
+        var pType = String(item.payment_type || item.payment_type_choice || item.payment_method || '').trim().toLowerCase();
+        return Boolean(
+            item.is_package ||
+            pType === 'package' ||
+            pType === 'packages' ||
+            pType === 'package_plan' ||
+            item.package_name
+        );
+    }
+
+    function showReceiptEmpty(message, options) {
+        var opts = options || {};
+        var figureEl = receiptEmpty ? receiptEmpty.closest('.receipt-figure') : null;
+
         if (receiptImg) {
             receiptImg.onerror = null;
             receiptImg.hidden = true;
             receiptImg.removeAttribute('src');
         }
+        if (figureEl) {
+            figureEl.classList.toggle('receipt-figure--package', Boolean(opts.isPackage));
+        }
         if (receiptEmpty) {
-            receiptEmpty.textContent = message;
+            if (opts.isPackage) {
+                var pkgTitle = opts.packageName
+                    ? escapeHtml(opts.packageName)
+                    : 'Package Plan';
+                receiptEmpty.innerHTML =
+                    '<span class="receipt-package-badge">' +
+                    '<i class="ph-fill ph-package" aria-hidden="true"></i> Paid with Package Plan' +
+                    '</span>' +
+                    '<strong class="receipt-package-title">' + pkgTitle + '</strong>' +
+                    '<span class="receipt-package-desc">1 session has been deducted from the customer\'s active package. No transfer receipt upload is required.</span>';
+            } else {
+                receiptEmpty.textContent = message;
+            }
             receiptEmpty.hidden = false;
         }
     }
@@ -623,19 +677,34 @@
 
         var status = item.status || 'pending';
         var isPrivateReq = isPrivateRequestItem(item);
+        var isPackagePay = isPackagePaymentItem(item);
         var receiptSrc = resolveReceiptSrc(item.receipt);
+        var figureEl = receiptEmpty ? receiptEmpty.closest('.receipt-figure') : null;
+        var feedbackBox = $('receiptFeedback');
 
         var eyebrowEl = receiptModal.querySelector('.dash-modal__eyebrow');
         if (eyebrowEl) {
-            eyebrowEl.textContent = isPrivateReq ? 'Verify Private Request' : 'Verify Payment Receipt';
+            if (isPrivateReq) {
+                eyebrowEl.textContent = 'Verify Private Request';
+            } else if (isPackagePay) {
+                eyebrowEl.textContent = 'Payment Details • Package';
+            } else {
+                eyebrowEl.textContent = 'Verify Payment Receipt';
+            }
         }
 
         if (receiptSrc) {
+            if (figureEl) figureEl.classList.remove('receipt-figure--package');
             receiptEmpty.hidden = true;
             receiptImg.hidden = false;
             receiptImg.alt = 'Payment receipt of ' + item.name + ' (' + item.display_id + ')';
             receiptImg.onerror = function () { showReceiptEmpty('The receipt image could not be loaded.'); };
             receiptImg.src = receiptSrc;
+        } else if (isPackagePay) {
+            showReceiptEmpty('', {
+                isPackage: true,
+                packageName: item.package_name || ''
+            });
         } else {
             showReceiptEmpty(
                 isPrivateReq
@@ -644,26 +713,45 @@
             );
         }
 
+        if (feedbackBox) {
+            feedbackBox.hidden = isPackagePay && status === 'confirmed';
+        }
+
+        if (categoryInput) {
+            categoryInput.value = item.rejection_reason || '';
+            categoryInput.classList.remove('is-invalid');
+        }
+
         if (reasonInput) {
             reasonInput.value = item.admin_note || item.rejection_reason || '';
             reasonInput.classList.remove('is-invalid');
             reasonInput.placeholder = isPrivateReq
-                ? 'e.g., Jadwal bentrok, coach tidak tersedia, atau catatan persetujuan...'
-                : 'e.g., Nominal transfer tidak sesuai, bukti buram, atau salah rekening tujuan...';
+                ? 'e.g., Schedule conflict, coach unavailable, or approval notes...'
+                : 'e.g., Transfer amount does not match, blurry receipt, or wrong destination account...';
         }
         if (reasonError) reasonError.hidden = true;
 
+        receiptNote.classList.toggle('dash-modal__note--package', isPackagePay && status === 'confirmed');
+
         if (status === 'confirmed' || status === 'rejected') {
+            if (categoryInput) categoryInput.disabled = true;
             if (reasonInput) reasonInput.disabled = true;
             if (btnReject) btnReject.hidden = true;
             if (btnApprove) btnApprove.hidden = true;
             if (btnCloseReceipt) btnCloseReceipt.hidden = false;
 
             receiptNote.hidden = false;
-            receiptNote.textContent = status === 'confirmed'
-                ? 'This payment has already been confirmed.'
-                : (isPrivateReq ? 'This private request has been rejected.' : 'This payment has been rejected.');
+            if (status === 'confirmed') {
+                receiptNote.textContent = isPackagePay
+                    ? 'Confirmed automatically via Package Plan.'
+                    : 'This payment has already been confirmed.';
+            } else {
+                receiptNote.textContent = isPrivateReq
+                    ? 'This private request has been rejected.'
+                    : 'This payment has been rejected.';
+            }
         } else if (status === 'check' || (isPrivateReq && status === 'pending')) {
+            if (categoryInput) categoryInput.disabled = false;
             if (reasonInput) reasonInput.disabled = false;
             if (btnCloseReceipt) btnCloseReceipt.hidden = true;
 
@@ -686,6 +774,7 @@
                 ? 'Accept this request so the customer can proceed with payment.'
                 : '';
         } else {
+            if (categoryInput) categoryInput.disabled = true;
             if (reasonInput) reasonInput.disabled = true;
             if (btnCloseReceipt) btnCloseReceipt.hidden = true;
 
@@ -743,6 +832,7 @@
             var note = reasonInput ? reasonInput.value.trim() : '';
             var wasPrivateReq = isPrivateRequestItem(bookings[id]);
 
+            if (categoryInput) categoryInput.classList.remove('is-invalid');
             if (reasonInput) reasonInput.classList.remove('is-invalid');
             if (reasonError) reasonError.hidden = true;
 
@@ -783,18 +873,23 @@
         btnReject.addEventListener('click', function () {
             if (!activeId || btnReject.disabled) return;
             var id = activeId;
+            var category = categoryInput ? categoryInput.value.trim() : '';
             var reason = reasonInput ? reasonInput.value.trim() : '';
             var wasPrivateReq = isPrivateRequestItem(bookings[id]);
 
-            if (!reason) {
-                if (reasonInput) {
-                    reasonInput.classList.add('is-invalid');
-                    reasonInput.focus();
+            if (!category) {
+                if (categoryInput) {
+                    categoryInput.classList.add('is-invalid');
+                    categoryInput.focus();
                 }
-                if (reasonError) reasonError.hidden = false;
+                if (reasonError) {
+                    reasonError.textContent = 'Please select a rejection category before rejecting.';
+                    reasonError.hidden = false;
+                }
                 return;
             }
 
+            if (categoryInput) categoryInput.classList.remove('is-invalid');
             if (reasonInput) reasonInput.classList.remove('is-invalid');
             if (reasonError) reasonError.hidden = true;
 
@@ -803,7 +898,12 @@
             btnReject.textContent = 'Rejecting…';
             if (btnApprove) btnApprove.disabled = true;
 
-            postToEndpoint(verifyUrl, { booking_id: id, status: 'rejected', reason: reason }).then(function (res) {
+            postToEndpoint(verifyUrl, {
+                booking_id: id,
+                status: 'rejected',
+                rejection_category: category,
+                note: reason
+            }).then(function (res) {
                 btnReject.classList.remove('is-loading');
                 btnReject.textContent = 'Reject';
 
@@ -812,6 +912,10 @@
                     if (btnApprove) btnApprove.disabled = false;
                     toast((res && res.message) || 'Failed to reject. Please try again.', true);
                     return;
+                }
+
+                if (bookings[id]) {
+                    bookings[id].rejection_reason = category;
                 }
                 setBookingStatus(id, 'rejected', reason);
                 render();
@@ -896,7 +1000,7 @@
                 '<td>' + escapeHtml(b.name) + '</td>' +
                 '<td>' + escapeHtml(b.class_name) + '<br>' + escapeHtml(b.level) + '</td>' +
                 '<td class="js-class-type-cell">' + renderClassTypeCell(b) + '</td>' +
-                '<td>' + (b.date_table || '') + '</td>' +
+                '<td>' + renderDateCell(b) + '</td>' +
                 '<td>' + escapeHtml(b.medical) + '</td>' +
                 '<td><button type="button" class="status-badge status-badge--' + escapeHtml(b.status) + ' js-open-receipt" data-id="' + escapeHtml(b.id) + '" aria-haspopup="dialog">' + escapeHtml(badgeLabel) + '</button></td>' +
                 '<td><div class="row-actions">' +

@@ -22,7 +22,8 @@ $basePath   = '../assets/';
 
 require_once __DIR__ . '/../includes/header.php';
 
-function dash_e(?string $val): string {
+function dash_e(?string $val): string
+{
     return htmlspecialchars((string) $val, ENT_QUOTES, 'UTF-8');
 }
 
@@ -44,7 +45,8 @@ function dash_is_private_accepted(array $b): bool
     return strtolower(trim((string) ($b['status'] ?? ''))) === 'confirmed';
 }
 
-function dash_render_class_type(array $b): string {
+function dash_render_class_type(array $b): string
+{
     $rawType = trim((string) ($b['class_type'] ?? $b['type_class'] ?? $b['type'] ?? 'Regular'));
     if ($rawType === '') {
         $rawType = 'Regular';
@@ -54,11 +56,27 @@ function dash_render_class_type(array $b): string {
             return '<span class="class-type-text" title="Private class (Accepted)">Private</span>';
         }
         return '<span class="class-type-text class-type-text--pending" title="Private class (Waiting for approval)">'
-             . '<span>Private</span>'
-             . '<i class="ph-bold ph-clock-countdown class-type-text__icon" aria-hidden="true"></i>'
-             . '</span>';
+            . '<span>Private</span>'
+            . '<i class="ph-bold ph-clock-countdown class-type-text__icon" aria-hidden="true"></i>'
+            . '</span>';
     }
     return dash_e(ucfirst(strtolower($rawType)));
+}
+
+function dash_render_date_cell(array $b): string
+{
+    $html      = (string) ($b['date_table'] ?? '');
+    $rawFlag   = $b['is_rescheduled'] ?? false;
+    $isResched = ($rawFlag === true || $rawFlag === 't' || $rawFlag === 'true' || $rawFlag === 1 || $rawFlag === '1');
+
+    if ($isResched && strpos($html, 'rescheduled-tag') === false) {
+        $origTitle = !empty($b['original_date_label'])
+            ? ' title="Initial booking: ' . dash_e((string) $b['original_date_label']) . '"'
+            : '';
+        $html .= '<br><span class="rescheduled-tag"' . $origTitle . '>&#8635; Rescheduled</span>';
+    }
+
+    return $html;
 }
 
 $kpi = $dashboardData['kpi'];
@@ -95,9 +113,9 @@ $kpiCards = [
 <link rel="stylesheet" href="./assets/css/admin-dashboard.css">
 
 <main class="dashboard-page"
-      data-fetch-endpoint="./api/dashboard-data.php"
-      data-verify-endpoint="./api/verif-payment.php"
-      data-delete-endpoint="./api/delete-booking.php">
+    data-fetch-endpoint="./api/dashboard-data.php"
+    data-verify-endpoint="./api/verif-payment.php"
+    data-delete-endpoint="./api/delete-booking.php">
 
     <h1 class="dashboard-title">Dashboard</h1>
 
@@ -212,13 +230,13 @@ $kpiCards = [
                             <td><?= dash_e($b['name']) ?></td>
                             <td><?= dash_e($b['class_name']) ?><br><?= dash_e($b['level']) ?></td>
                             <td class="js-class-type-cell"><?= dash_render_class_type($b) ?></td>
-                            <td><?= $b['date_table'] ?></td>
+                            <td><?= dash_render_date_cell($b) ?></td>
                             <td><?= dash_e($b['medical']) ?></td>
                             <td>
                                 <button type="button"
-                                        class="status-badge status-badge--<?= dash_e($statusKey) ?> js-open-receipt"
-                                        data-id="<?= dash_e($b['id']) ?>"
-                                        aria-haspopup="dialog">
+                                    class="status-badge status-badge--<?= dash_e($statusKey) ?> js-open-receipt"
+                                    data-id="<?= dash_e($b['id']) ?>"
+                                    aria-haspopup="dialog">
                                     <?= dash_e($statusLabel) ?>
                                 </button>
                             </td>
@@ -243,7 +261,7 @@ $kpiCards = [
         </div>
 
         <nav class="table-pagination" id="pagination" aria-label="Bookings pagination">
-           <button type="button" class="page-arrow" id="pagePrev" aria-label="Previous page">
+            <button type="button" class="page-arrow" id="pagePrev" aria-label="Previous page">
                 <i class="ph-bold ph-caret-left" style="font-size: 20px;" aria-hidden="true"></i>
             </button>
             <span class="page-numbers" id="pageNumbers"></span>
@@ -294,15 +312,25 @@ $kpiCards = [
             </figure>
 
             <div class="receipt-feedback" id="receiptFeedback">
-                <label for="rejectionReason" class="receipt-feedback__label">
-                    Admin Note / Rejection Reason <span class="receipt-feedback__hint">(Required if rejected)</span>
+                <label for="rejectionCategory" class="receipt-feedback__label">
+                    Rejection Category <span class="receipt-feedback__hint">(Required if rejected)</span>
+                </label>
+                <select id="rejectionCategory" name="rejection_category" class="receipt-feedback__input">
+                    <option value="">-- Select Rejection Category --</option>
+                    <option value="wrong_receipt">Invalid / Wrong Receipt</option>
+                    <option value="insufficient_funds">Insufficient Amount</option>
+                    <option value="schedule_conflict">Schedule Conflict</option>
+                </select>
+
+                <label for="rejectionReason" class="receipt-feedback__label" style="margin-top: 10px;">
+                    Admin Note / Rejection Reason <span class="receipt-feedback__hint">(Optional detail)</span>
                 </label>
                 <textarea
                     id="rejectionReason"
                     class="receipt-feedback__input"
                     rows="3"
-                    placeholder="e.g., Nominal transfer tidak sesuai, bukti buram, atau salah rekening tujuan..."></textarea>
-                <p class="receipt-feedback__error" id="rejectionError" hidden>Please provide a reason before rejecting this payment.</p>
+                    placeholder="e.g., Transfer amount does not match, blurry receipt, or wrong destination account..."></textarea>
+                <p class="receipt-feedback__error" id="rejectionError" hidden>Please select a rejection category before rejecting this payment.</p>
             </div>
         </div>
 

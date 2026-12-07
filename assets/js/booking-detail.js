@@ -140,7 +140,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 return 'Voucher Summer Day Out hanya bisa digunakan jika Anda sudah melakukan Request Private dan telah di-accept oleh admin.';
             }
             if (attendeeCount < 4 || attendeeCount % 4 !== 0) {
-                return 'Voucher Summer Day Out hanya berlaku jika jumlah peserta (termasuk attendee) berjumlah 4 atau kelipatan 4 (saat ini: ' + attendeeCount + ' peserta).';
+                return 'Voucher Summer Day Out hanya berlaku untuk jumlah peserta (termasuk attendee) berjumlah 4 atau kelipatan 4 (saat ini: ' + attendeeCount + ' peserta).';
             }
             return null;
         }
@@ -409,7 +409,9 @@ document.addEventListener('DOMContentLoaded', () => {
         var targetType = resolveTargetClassType(requiredSessions);
         var targetLabel = getTargetFullLabel(targetType);
         var radios = Array.prototype.slice.call(form.querySelectorAll('input[name="package_id"]'));
-        if (!radios.length) return null;
+        var emptyBox = document.getElementById('bd-packages-empty');
+        var emptyTitle = document.getElementById('bd-packages-empty-title');
+        var emptyDesc = document.getElementById('bd-packages-empty-desc');
 
         var checkedRadio = null;
         var compatibleRadios = [];
@@ -429,13 +431,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
             var wrap = r.closest('.bd-package');
             if (wrap) {
-                wrap.classList.toggle('is-incompatible', !compatible);
+                wrap.hidden = !compatible;
                 wrap.classList.remove('is-auto-default');
-                var lockEl = wrap.querySelector('.bd-package__lock');
-                if (lockEl) {
-                    lockEl.textContent = 'Not applicable for ' + targetLabel;
-                    lockEl.hidden = compatible;
-                }
                 var tagEl = wrap.querySelector('[data-earliest-tag]');
                 if (tagEl) {
                     tagEl.hidden = true;
@@ -457,7 +454,9 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
 
+        var hasCompatible = compatibleRadios.length > 0;
         var hasMultipleSamePackages = compatibleRadios.length > 1;
+
         if (hasMultipleSamePackages && compatibleRadios[0]) {
             var firstWrap = compatibleRadios[0].closest('.bd-package');
             var firstTag = firstWrap ? firstWrap.querySelector('[data-earliest-tag]') : null;
@@ -470,9 +469,22 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         if (packagesHint) {
+            packagesHint.hidden = !hasCompatible;
             packagesHint.textContent = hasMultipleSamePackages ?
                 'Select the package you want to use, or leave unselected to automatically use your earliest purchased package.' :
                 'Your compatible package is selected automatically.';
+        }
+
+        if (emptyBox) {
+            emptyBox.hidden = hasCompatible;
+            if (!hasCompatible) {
+                if (emptyTitle) {
+                    emptyTitle.textContent = 'No ' + targetLabel + ' package available';
+                }
+                if (emptyDesc) {
+                    emptyDesc.textContent = 'Purchase a ' + targetLabel + ' package to book sessions with your plan';
+                }
+            }
         }
 
         var effectiveRadio = checkedRadio || firstEnoughCompatible || firstCompatible;
@@ -524,7 +536,6 @@ document.addEventListener('DOMContentLoaded', () => {
         var n = count(),
             isPackage = method() === 'package';
         var effectivePkg = syncPackageCompatibility(n);
-        var targetLabel = getTargetFullLabel(resolveTargetClassType(n));
         var amount = '<em>Rp</em>' + (price * n).toLocaleString('en-US');
         subtotalEl.innerHTML = amount;
         totalEl.innerHTML = amount;
@@ -538,7 +549,7 @@ document.addEventListener('DOMContentLoaded', () => {
         var pkgInvalid = false;
         if (isPackage) {
             if (!hasCompatiblePackage() || !effectivePkg) {
-                packageError.textContent = 'No compatible active package available for ' + targetLabel + '.';
+                packageError.textContent = '';
                 pkgInvalid = true;
             } else if (pkgRemaining() < n) {
                 packageError.textContent = 'Your package does not have enough remaining sessions.';
@@ -603,8 +614,13 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             var result = await syncHoldQuantity(nextQty);
             if (result.status !== 'ok') {
-                alert(result.message || 'No more spots available in this class.');
-                max = count();
+                if (result.status === 'unavailable') {
+                    form.dataset.full = '1';
+                    showSlotModal('unavailable', result.message);
+                } else {
+                    alert(result.message || 'No more spots available in this class.');
+                    max = count();
+                }
                 addBtn.textContent = origText;
                 refresh();
                 return;
@@ -721,18 +737,33 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function showSlotModal(mode, text) {
         var isFull = mode === 'full';
+        var isUnavailable = mode === 'unavailable';
         lastFocus = document.activeElement;
-        slotTitle.textContent = isFull ? 'This slot is no longer available' : 'We could not verify your booking';
-        slotText.textContent = text || (isFull ?
-            'Oops, sorry! The last spot in your selected class has just been booked. Kindly choose another available class.' :
-            'Please try again in a moment.');
-        slotBack.hidden = !isFull;
-        slotRefresh.textContent = isFull ? 'Refresh Availability' : 'Try Again';
+
+        if (isUnavailable) {
+            slotTitle.textContent = 'Booking window closed';
+            slotText.textContent = text || 'Booking for this class is closed because it is outside the allowed booking window (H-3 up to 24 hours before class).';
+            slotBack.hidden = false;
+            slotRefresh.hidden = true;
+        } else {
+            slotRefresh.hidden = false;
+            slotTitle.textContent = isFull ? 'This slot is no longer available' : 'We could not verify your booking';
+            slotText.textContent = text || (isFull ?
+                'Oops, sorry! The last spot in your selected class has just been booked. Kindly choose another available class.' :
+                'Please try again in a moment.');
+            slotBack.hidden = !isFull;
+            slotRefresh.textContent = isFull ? 'Refresh Availability' : 'Try Again';
+        }
+
         slotRefresh.dataset.mode = mode;
         slotModal.hidden = false;
         slotModal.setAttribute('aria-hidden', 'false');
         document.body.classList.add('bd-modal-open');
-        slotRefresh.focus();
+        if (isUnavailable) {
+            slotBack.focus();
+        } else {
+            slotRefresh.focus();
+        }
     }
 
     function hideSlotModal() {
@@ -750,11 +781,13 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
     slotModal.addEventListener('click', function (e) {
-        if (e.target === slotModal) hideSlotModal();
+        if (e.target === slotModal && slotRefresh.dataset.mode !== 'unavailable') {
+            hideSlotModal();
+        }
     });
     document.addEventListener('keydown', function (e) {
         if (slotModal.hidden) return;
-        if (e.key === 'Escape') {
+        if (e.key === 'Escape' && slotRefresh.dataset.mode !== 'unavailable') {
             hideSlotModal();
         } else if (e.key === 'Tab') {
             var items = [slotBack, slotRefresh].filter(function (el) {
@@ -865,7 +898,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 setChecking(false);
 
-                if (d.status === 'full') {
+                if (d.status === 'unavailable') {
+                    form.dataset.full = '1';
+                    refresh();
+                    showSlotModal('unavailable', d.message);
+                } else if (d.status === 'full') {
                     showSlotModal('full', d.message);
                 } else if (d.status === 'unauthenticated' && d.redirect) {
                     window.location.href = d.redirect + (d.redirect.indexOf('?') > -1 ? '&' : '?') +

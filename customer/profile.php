@@ -149,7 +149,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
     if ($action === 'update_avatar' && isset($_FILES['avatar']) && $userId) {
         try {
-            require_once __DIR__ . '/../includes/db_image_upload.php';
+            require_once __DIR__ . '/../includes/db-images-upload.php';
 
             $base64DataUri = sw_uploaded_image_to_data_uri($_FILES['avatar'], 300, 75, 5242880);
 

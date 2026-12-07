@@ -113,6 +113,12 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    function parseScheduleDateTime(dateString, timeString) {
+        const [year, month, day] = dateString.split('-').map(Number);
+        const [h, m] = timeString.split(':').map(Number);
+        return new Date(year, month - 1, day, h, m || 0, 0);
+    }
+
     function timeToHoursFloat(timeStr) {
         const [h, m] = timeStr.split(':').map(Number);
         return h + (m || 0) / 60;
@@ -155,6 +161,10 @@ document.addEventListener('DOMContentLoaded', () => {
     function renderCalendar() {
         renderTimeLabels();
 
+        const nowWib = new Date();
+        const todayMidnight = new Date(nowWib);
+        todayMidnight.setHours(0, 0, 0, 0);
+
         const weekDates = getWeekDates(currentDate);
         const weekDateStrings = weekDates.map(formatDateForStorage);
 
@@ -171,7 +181,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (calendarDays) {
             calendarDays.innerHTML = weekDates.map(date => {
-                const isToday = date.getTime() === today.getTime();
+                const isToday = date.getTime() === todayMidnight.getTime();
                 const formattedDay = date.toLocaleDateString('en-GB', {
                     weekday: 'long',
                     day: 'numeric'
@@ -184,15 +194,28 @@ document.addEventListener('DOMContentLoaded', () => {
         const gridCellsHtml = hours.map(hour =>
             weekDates.map(date => {
                 const dateStr = formatDateForStorage(date);
-                const isPast = date < today;
+                const [cellH, cellM] = hour.split(':').map(Number);
+                const cellStart = new Date(
+                    date.getFullYear(),
+                    date.getMonth(),
+                    date.getDate(),
+                    cellH,
+                    cellM || 0,
+                    0
+                );
+                const hoursDiff = (cellStart.getTime() - nowWib.getTime()) / (1000 * 60 * 60);
+                // Tandai is-past jika sudah lewat atau kurang dari 24 jam ke depan
+                const isUnavailableSlot = hoursDiff <= 24;
 
                 return `
                     <div
-                        class="calendar-cell ${isPast ? 'is-past' : ''}"
+                        class="calendar-cell ${isUnavailableSlot ? 'is-past' : ''}"
                         data-date="${dateStr}"
                         data-time="${hour}"
-                        tabindex="0"
+                        data-unavailable="${isUnavailableSlot ? '1' : '0'}"
+                        tabindex="${isUnavailableSlot ? '-1' : '0'}"
                         role="button"
+                        aria-disabled="${isUnavailableSlot ? 'true' : 'false'}"
                         aria-label="Add schedule on ${dateStr} at ${hour}">
                     </div>
                 `;
@@ -276,6 +299,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function openEditModal(scheduleItem) {
         if (!modal || !scheduleForm || !scheduleItem) return;
+
+        const nowWib = new Date();
+        const startDt = parseScheduleDateTime(scheduleItem.date, scheduleItem.startTime);
+        if (startDt <= nowWib) {
+            showToast('Past or ongoing schedules cannot be edited.');
+            return;
+        }
 
         isEditMode = true;
         selectedDate = scheduleItem.date;
@@ -389,6 +419,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const cell = event.target.closest('.calendar-cell');
         if (!cell) return;
+
+        if (cell.dataset.unavailable === '1') {
+            showToast('Schedules must be added at least 24 hours before class start time.');
+            return;
+        }
+
         openAddModal(cell.dataset.date, cell.dataset.time);
     });
 
@@ -398,6 +434,11 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!cell) return;
 
         event.preventDefault();
+        if (cell.dataset.unavailable === '1') {
+            showToast('Schedules must be added at least 24 hours before class start time.');
+            return;
+        }
+
         openAddModal(cell.dataset.date, cell.dataset.time);
     });
 

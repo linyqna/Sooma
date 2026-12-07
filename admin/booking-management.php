@@ -56,11 +56,27 @@ function book_render_class_type(array $b): string
             return '<span class="class-type-text" title="Private class (Accepted)">Private</span>';
         }
         return '<span class="class-type-text class-type-text--pending" title="Private class (Waiting for approval)">'
-             . '<span>Private</span>'
-             . '<i class="ph-bold ph-clock-countdown class-type-text__icon" aria-hidden="true"></i>'
-             . '</span>';
+            . '<span>Private</span>'
+            . '<i class="ph-bold ph-clock-countdown class-type-text__icon" aria-hidden="true"></i>'
+            . '</span>';
     }
     return book_e(ucfirst(strtolower($rawType)));
+}
+
+function book_render_date_cell(array $b): string
+{
+    $html      = (string) ($b['date_table'] ?? '');
+    $rawFlag   = $b['is_rescheduled'] ?? false;
+    $isResched = ($rawFlag === true || $rawFlag === 't' || $rawFlag === 'true' || $rawFlag === 1 || $rawFlag === '1');
+
+    if ($isResched && strpos($html, 'rescheduled-tag') === false) {
+        $origTitle = !empty($b['original_date_label'])
+            ? ' title="Initial booking: ' . book_e((string) $b['original_date_label']) . '"'
+            : '';
+        $html .= '<br><span class="rescheduled-tag"' . $origTitle . '>&#8635; Rescheduled</span>';
+    }
+
+    return $html;
 }
 
 $bkpi = $dashboardData['booking_kpi'];
@@ -99,9 +115,9 @@ $bookingsList = (array) $dashboardData['bookings'];
 <link rel="stylesheet" href="./assets/css/booking-management.css">
 
 <main class="dashboard-page"
-      data-fetch-endpoint="./api/dashboard-data.php"
-      data-verify-endpoint="./api/verif-payment.php"
-      data-delete-endpoint="./api/delete-booking.php">
+    data-fetch-endpoint="./api/dashboard-data.php"
+    data-verify-endpoint="./api/verif-payment.php"
+    data-delete-endpoint="./api/delete-booking.php">
 
     <header class="page-header">
         <h1 class="dashboard-title">Booking Management</h1>
@@ -197,13 +213,13 @@ $bookingsList = (array) $dashboardData['bookings'];
                             <td><?= book_e($b['name']) ?></td>
                             <td><?= book_e($b['class_name']) ?><br><?= book_e($b['level']) ?></td>
                             <td class="js-class-type-cell"><?= book_render_class_type($b) ?></td>
-                            <td><?= $b['date_table'] ?></td>
+                            <td><?= book_render_date_cell($b) ?></td>
                             <td><?= book_e($b['medical']) ?></td>
                             <td>
                                 <button type="button"
-                                        class="status-badge status-badge--<?= book_e($statusKey) ?> js-open-receipt"
-                                        data-id="<?= book_e($b['id']) ?>"
-                                        aria-haspopup="dialog">
+                                    class="status-badge status-badge--<?= book_e($statusKey) ?> js-open-receipt"
+                                    data-id="<?= book_e($b['id']) ?>"
+                                    aria-haspopup="dialog">
                                     <?= book_e($statusLabel) ?>
                                 </button>
                             </td>
@@ -279,15 +295,25 @@ $bookingsList = (array) $dashboardData['bookings'];
             </figure>
 
             <div class="receipt-feedback" id="receiptFeedback">
-                <label for="rejectionReason" class="receipt-feedback__label">
-                    Admin Note / Rejection Reason <span class="receipt-feedback__hint">(Required if rejected)</span>
+                <label for="rejectionCategory" class="receipt-feedback__label">
+                    Rejection Category <span class="receipt-feedback__hint">(Required if rejected)</span>
+                </label>
+                <select id="rejectionCategory" name="rejection_category" class="receipt-feedback__input">
+                    <option value="">-- Select Rejection Category --</option>
+                    <option value="wrong_receipt">Invalid / Wrong Receipt</option>
+                    <option value="insufficient_funds">Insufficient Amount</option>
+                    <option value="schedule_conflict">Schedule Conflict</option>
+                </select>
+
+                <label for="rejectionReason" class="receipt-feedback__label" style="margin-top: 10px;">
+                    Admin Note / Rejection Reason <span class="receipt-feedback__hint">(Optional detail)</span>
                 </label>
                 <textarea
                     id="rejectionReason"
                     class="receipt-feedback__input"
                     rows="3"
                     placeholder="e.g., Nominal transfer tidak sesuai, bukti buram, atau salah rekening tujuan..."></textarea>
-                <p class="receipt-feedback__error" id="rejectionError" hidden>Please provide a reason before rejecting this payment.</p>
+                <p class="receipt-feedback__error" id="rejectionError" hidden>Please select a rejection category before rejecting this payment.</p>
             </div>
         </div>
 

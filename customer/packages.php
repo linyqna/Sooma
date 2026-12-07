@@ -7,48 +7,9 @@ if (session_status() === PHP_SESSION_NONE) {
 }
 
 require_once __DIR__ . '/../login-regist/connection.php';
+require_once __DIR__ . '/../includes/booking-service.php';
 
-if (!isset($pdo) || !($pdo instanceof PDO)) {
-    try {
-        $envPath = __DIR__ . '/../login-regist/.env';
-        if (is_file($envPath)) {
-            foreach (file($envPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {
-                $line = trim($line);
-                if ($line === '' || str_starts_with($line, '#') || !str_contains($line, '=')) {
-                    continue;
-                }
-                [$k, $v] = explode('=', $line, 2);
-                $k = trim($k);
-                $v = trim($v, " \t\n\r\0\x0B\"'");
-                $_ENV[$k] = $v;
-                putenv("$k=$v");
-            }
-        }
-
-        $dbUrl = $_ENV['DATABASE_URL'] ?? getenv('DATABASE_URL') ?: '';
-        if ($dbUrl !== '') {
-            $parts    = parse_url($dbUrl);
-            $host     = $parts['host'] ?? '';
-            $port     = $parts['port'] ?? 5432;
-            $db       = ltrim($parts['path'] ?? '', '/');
-            $user     = rawurldecode($parts['user'] ?? '');
-            $pass     = rawurldecode($parts['pass'] ?? '');
-            $endpoint = preg_replace('/-pooler$/', '', explode('.', $host)[0] ?? '');
-
-            $dsn = "pgsql:host={$host};port={$port};dbname={$db};sslmode=require";
-            if ($endpoint !== '' && str_starts_with($endpoint, 'ep-')) {
-                $dsn .= ";options=endpoint%3D{$endpoint}";
-            }
-
-            $pdo = new PDO($dsn, $user, $pass, [
-                PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
-                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-            ]);
-        }
-    } catch (Throwable $ex) {
-        error_log('[packages-db] ' . $ex->getMessage());
-    }
-}
+$pdo = bd_pdo();
 
 $pageTitle  = 'Packages';
 $bodyClass  = 'packages-page';
@@ -74,10 +35,15 @@ function detectClassType(string $className, string $packageName): string
     return str_contains($haystack, 'yoga') ? 'Yoga' : 'Pilates';
 }
 
-function detectCategoryTitle(string $packageName, string $packageCode): string
+function detectCategoryTitle(string $packageName, string $packageCode, string $description = ''): string
 {
-    $haystack = strtolower($packageName . ' ' . $packageCode);
-    if (str_contains($haystack, 'private group') || str_contains($haystack, 'private-group') || str_contains($haystack, 'prvgrp') || str_contains($haystack, 'pg-')) {
+    $haystack = strtolower($packageName . ' ' . $packageCode . ' ' . $description);
+    if (
+        str_contains($haystack, 'private group') ||
+        str_contains($haystack, 'private-group') ||
+        str_contains($haystack, 'prvgrp') ||
+        str_contains($haystack, 'pg-')
+    ) {
         return 'Private Group Class';
     }
     if (str_contains($haystack, 'private') || str_contains($haystack, '-prv-')) {
@@ -123,8 +89,6 @@ $sectionMeta = [
     ],
 ];
 
-$loadedFromDb = false;
-
 if ($pdo instanceof PDO) {
     try {
         $stmt = $pdo->query("
@@ -132,39 +96,60 @@ if ($pdo instanceof PDO) {
                    p.class_id,
                    p.package_code,
                    p.package_name,
+                   coalesce(nullif(trim(p.variant_label), ''), p.total_sessions::text || 'x Session') as variant_label,
+                   nullif(trim(p.package_type), '') as package_type,
                    p.package_price,
                    p.total_sessions,
                    p.active_days,
-                   mc.class_name
+                   coalesce(p.description, '') as description,
+                   coalesce(mc.class_name, 'All Classes') as class_name
               FROM sooma_wellness.packages p
-              JOIN sooma_wellness.master_classes mc ON mc.class_id = p.class_id
+              LEFT JOIN sooma_wellness.master_classes mc ON mc.class_id = p.class_id
+             WHERE lower(coalesce(nullif(trim(p.status), ''), 'active')) = 'active'
              ORDER BY p.package_id ASC
         ");
 
         $rows = $stmt ? $stmt->fetchAll(PDO::FETCH_ASSOC) : [];
 
         foreach ($rows as $row) {
-            $categoryTitle = detectCategoryTitle((string) $row['package_name'], (string) $row['package_code']);
-            $classType     = detectClassType((string) $row['class_name'], (string) $row['package_name']);
-            $sessionLabel  = ((int) $row['total_sessions']) . 'x Session';
+            $detectedFromText = detectCategoryTitle(
+                (string) $row['package_name'],
+                (string) $row['package_code'],
+                (string) $row['description']
+            );
+            $dbType = (string) ($row['package_type'] ?? '');
+
+            if ($detectedFromText !== 'Group Class' && ($dbType === '' || $dbType === 'Group Class')) {
+                $categoryTitle = $detectedFromText;
+            } elseif (isset($sectionMeta[$dbType])) {
+                $categoryTitle = $dbType;
+            } else {
+                $categoryTitle = $detectedFromText;
+            }
+
+            $classType = detectClassType((string) $row['class_name'], (string) $row['package_name']);
+
+            $displayTitle = trim((string) $row['class_name']);
+            if ($displayTitle === '' || strcasecmp($displayTitle, 'All Classes') === 0) {
+                $displayTitle = (string) $row['package_name'];
+            }
 
             $sectionMeta[$categoryTitle]['packages'][] = [
                 'package_id'   => (int) $row['package_id'],
                 'package_code' => (string) $row['package_code'],
-                'name'         => (string) $row['class_name'],
+                'name'         => $displayTitle,
                 'package_name' => (string) $row['package_name'],
                 'type'         => $classType,
-                'sessions'     => $sessionLabel,
+                'sessions'     => (string) $row['variant_label'],
                 'active_days'  => (int) $row['active_days'],
                 'price'        => (float) $row['package_price'],
+                'description'  => (string) $row['description'],
             ];
-            $loadedFromDb = true;
         }
     } catch (Throwable $ex) {
         error_log('[packages] ' . $ex->getMessage());
     }
 }
-
 
 $packageSections = array_values(array_filter(
     $sectionMeta,

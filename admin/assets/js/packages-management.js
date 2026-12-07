@@ -168,6 +168,7 @@
                     code: String(v.code || ''),
                     name: String(v.name || ''),
                     variant: String(v.variant || ((v.sessions || 1) + ' Sessions')),
+                    package_type: String(v.package_type || 'Group Class'),
                     class_id: Number(v.class_id || 0),
                     category: String(v.category || 'All Classes'),
                     sessions: Number(v.sessions || 1),
@@ -490,7 +491,7 @@
         var st = filterStatus.value;
 
         var list = packages.filter(function (p) {
-            var matchQ = !q || p.name.toLowerCase().indexOf(q) !== -1 || p.variant.toLowerCase().indexOf(q) !== -1 || p.code.toLowerCase().indexOf(q) !== -1;
+            var matchQ = !q || p.name.toLowerCase().indexOf(q) !== -1 || p.variant.toLowerCase().indexOf(q) !== -1 || p.code.toLowerCase().indexOf(q) !== -1 || p.package_type.toLowerCase().indexOf(q) !== -1;
             var matchCat = !cat || p.category === cat;
             var matchSt = !st || p.status === st;
             return matchQ && matchCat && matchSt;
@@ -510,7 +511,7 @@
                     '<td>' + escapeHtml(p.code) + '</td>' +
                     '<td><div class="pkg-name-cell">' +
                     '<span class="pkg-name-cell__title">' + escapeHtml(p.name) + '</span>' +
-                    '<span class="pkg-name-cell__variant">' + escapeHtml(p.variant) + '</span>' +
+                    '<span class="pkg-name-cell__variant">' + escapeHtml(p.variant) + ' &bull; ' + escapeHtml(p.package_type) + '</span>' +
                     '</div></td>' +
                     '<td>' + escapeHtml(p.category) + '</td>' +
                     '<td>' + p.sessions + ' Sessions</td>' +
@@ -541,6 +542,7 @@
         document.getElementById('packageModalTitle').textContent = 'Add Package Variant';
         btnSavePackage.textContent = 'Save Variant';
         packageForm.reset();
+        document.getElementById('pkgType').value = 'Group Class';
         document.getElementById('pkgStatus').value = 'active';
         openModal(packageModal);
     });
@@ -559,6 +561,7 @@
             id: idVal,
             name: document.getElementById('pkgName').value.trim(),
             variant: document.getElementById('pkgVariant').value.trim(),
+            package_type: document.getElementById('pkgType').value,
             class_id: classId,
             category: catSelect.value,
             sessions: parseInt(document.getElementById('pkgSessions').value, 10) || 1,
@@ -600,6 +603,7 @@
             btnSavePackage.textContent = 'Update Variant';
             document.getElementById('pkgName').value = pkg.name;
             document.getElementById('pkgVariant').value = pkg.variant;
+            document.getElementById('pkgType').value = pkg.package_type || 'Group Class';
 
             var catSelect = document.getElementById('pkgCategory');
             if (pkg.category) {

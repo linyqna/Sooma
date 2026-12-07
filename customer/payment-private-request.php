@@ -169,6 +169,17 @@ function ppr_package_program_key(array $pkg): string
 
 function ppr_package_type_key(array $pkg): string
 {
+    $nameCombined = trim(implode(' ', array_filter([
+        (string) ($pkg['name'] ?? ''),
+        (string) ($pkg['package_name'] ?? ''),
+        (string) ($pkg['type'] ?? ''),
+    ])));
+
+    $normName = ppr_normalize_class_type($nameCombined);
+    if (in_array($normName, ['private_group', 'private', 'group'], true)) {
+        return $normName;
+    }
+
     foreach (['pkg_class_type', 'class_type', 'package_type'] as $field) {
         if (!empty($pkg[$field])) {
             $norm = ppr_normalize_class_type((string) $pkg[$field]);
@@ -178,17 +189,7 @@ function ppr_package_type_key(array $pkg): string
         }
     }
 
-    $combined = trim(implode(' ', array_filter([
-        (string) ($pkg['name'] ?? ''),
-        (string) ($pkg['package_name'] ?? ''),
-        (string) ($pkg['category'] ?? ''),
-        (string) ($pkg['class_category'] ?? ''),
-        (string) ($pkg['type'] ?? ''),
-        (string) ($pkg['class_name'] ?? ''),
-    ])));
-
-    $norm = ppr_normalize_class_type($combined);
-    return $norm !== '' ? $norm : 'group';
+    return $normName !== '' ? $normName : 'group';
 }
 
 function ppr_is_package_compatible(
@@ -198,9 +199,9 @@ function ppr_is_package_compatible(
     int $attendeeCount = 1
 ): bool {
     $pkgProg    = ppr_package_program_key($pkg);
-    $targetProg = ppr_normalize_program($targetCategory);
+    $targetProg = ppr_normalize_program($targetClassName);
     if (!in_array($targetProg, ['reformer_pilates', 'regular_yoga'], true)) {
-        $targetProg = ppr_normalize_program($targetClassName);
+        $targetProg = ppr_normalize_program($targetCategory);
     }
 
     $progCompatible = ($pkgProg === 'all' || !in_array($targetProg, ['reformer_pilates', 'regular_yoga'], true))
@@ -295,6 +296,7 @@ try {
                    else 'dropin'
                end as payment_method,
                b.payment_id,
+               b.user_package_id as raw_user_package_id,
                coalesce(
                    b.user_package_id,
                    nullif(to_jsonb(rc_match)->>'user_package_id', '')::int,
@@ -380,7 +382,6 @@ try {
         exit;
     }
 
-    // Sinkronkan payment_type_choice & user_package_id ke tabel bookings jika berasal dari private request package
     if (
         $booking &&
         $booking['payment_method'] === 'package' &&
@@ -462,10 +463,11 @@ if (!$booking) {
 }
 
 $savedPreselectedUpId = (int) (
-    $booking['user_package_id']
-    ?? $_SESSION['booking_selected_package'][$dbId]
-    ?? $_SESSION['booking_draft']['selected_user_package_id']
-    ?? 0
+    !empty($booking['user_package_id']) ? $booking['user_package_id'] : (
+        !empty($_SESSION['booking_selected_package'][$dbId]) ? $_SESSION['booking_selected_package'][$dbId] : (
+            $_SESSION['booking_draft']['selected_user_package_id'] ?? 0
+        )
+    )
 );
 unset($_SESSION['booking_draft']);
 
@@ -883,9 +885,7 @@ require __DIR__ . '/../includes/header.php';
                                     <?php endif; ?>
                                 </div>
 
-                                <?php if (!empty($compatiblePayPackages)):
-                                    $hasMultiplePackages = count($compatiblePayPackages) > 1;
-                                ?>
+                                <?php if (!empty($compatiblePayPackages)): ?>
                                     <?php foreach ($compatiblePayPackages as $up):
                                         $upId       = (int) $up['user_package_id'];
                                         $isCompat   = !empty($up['is_compatible']);
