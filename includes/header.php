@@ -6,6 +6,7 @@ if (session_status() === PHP_SESSION_NONE) {
 $pageTitle  = $pageTitle ?? 'Sooma Wellness';
 $bodyClass  = $bodyClass ?? '';
 $hideChrome = $hideChrome ?? false;
+$extraHead  = $extraHead ?? '';
 
 if (!empty($_SESSION['user'])) {
     $hdrUserId = $_SESSION['user']['user_id'] ?? $_SESSION['user']['id'] ?? null;
@@ -51,6 +52,18 @@ if (!function_exists('header_e')) {
     function header_e(?string $value): string
     {
         return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+    }
+}
+
+if (!function_exists('header_asset_version')) {
+    function header_asset_version(string $relativePath): string
+    {
+        if (file_exists($relativePath)) {
+            return (string) filemtime($relativePath);
+        }
+
+        $fallbackPath = __DIR__ . '/../' . ltrim(preg_replace('#^(\.\./)+#', '', $relativePath), '/');
+        return file_exists($fallbackPath) ? (string) filemtime($fallbackPath) : '1';
     }
 }
 
@@ -123,16 +136,23 @@ $isAuthPage = (strpos($_SERVER['REQUEST_URI'], 'login') !== false || strpos($_SE
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&family=Montserrat+Alternates:wght@400;500;600&display=swap" rel="stylesheet">
+    <?= $extraHead ?>
     <script src="https://unpkg.com/@phosphor-icons/web"></script>
 
     <?php if ($isAuthPage): ?>
-        <link rel="stylesheet" href="<?= header_e($assetBase) ?>css/auth.css">
+        <?php $authHref = $assetBase . 'css/auth.css'; ?>
+        <link rel="stylesheet" href="<?= header_e($authHref) ?>?v=<?= header_e(header_asset_version($authHref)) ?>">
     <?php else: ?>
-        <link rel="stylesheet" href="<?= header_e($assetBase) ?>css/header.css">
-        <link rel="stylesheet" href="<?= header_e($assetBase) ?>css/footer.css">
+        <?php
+        $headerHref = $assetBase . 'css/header.css';
+        $footerHref = $assetBase . 'css/footer.css';
+        ?>
+        <link rel="stylesheet" href="<?= header_e($headerHref) ?>?v=<?= header_e(header_asset_version($headerHref)) ?>">
+        <link rel="stylesheet" href="<?= header_e($footerHref) ?>?v=<?= header_e(header_asset_version($footerHref)) ?>">
 
         <?php if (!empty($pageCss)): ?>
-            <link rel="stylesheet" href="<?= header_e($pageCssBase) ?>css/<?= header_e($pageCss) ?>">
+            <?php $pageCssHref = $pageCssBase . 'css/' . $pageCss; ?>
+            <link rel="stylesheet" href="<?= header_e($pageCssHref) ?>?v=<?= header_e(header_asset_version($pageCssHref)) ?>">
         <?php endif; ?>
     <?php endif; ?>
 </head>
@@ -175,7 +195,7 @@ $isAuthPage = (strpos($_SERVER['REQUEST_URI'], 'login') !== false || strpos($_SE
                     Welcome, Coach <strong><?= header_e($coachName) ?></strong>
                 </div>
 
-           <?php else: ?>
+            <?php else: ?>
                 <nav class="site-nav" aria-label="Main navigation">
                     <ul class="site-nav__list">
                         <?php foreach ($customerMenus as $slug => $label):
