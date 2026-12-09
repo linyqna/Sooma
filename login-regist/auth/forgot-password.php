@@ -33,7 +33,6 @@ try {
     $_SESSION['reset_poll_token'] = $pollToken;
     unset($_SESSION['verified_reset_id']);
 
-    // Tetap arahkan ke halaman konfirmasi meski email tidak terdaftar (keamanan)
     if (!$user) {
         $statusParam = $isResend ? '&resent=1' : '';
         header('Location: ../index.php?page=reset_link_sent' . $statusParam);
@@ -42,7 +41,6 @@ try {
 
     $pdo->beginTransaction();
 
-    // Nonaktifkan token lama yang belum terpakai
     $invalidateStmt = $pdo->prepare(
         "update sooma_wellness.password_resets
          set used_at = now()
