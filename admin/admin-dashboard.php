@@ -14,6 +14,47 @@ require_once file_exists($serviceInIncludes) ? $serviceInIncludes : $serviceInAp
 
 $dashboardData = getDashboardPayload($pdo, $_SESSION['csrf_token']);
 
+if (isset($pdo) && $pdo instanceof PDO && !empty($dashboardData['bookings']) && is_array($dashboardData['bookings'])) {
+    try {
+        $pdo->exec('SET search_path TO sooma_wellness, public');
+        $bookingIds = [];
+        foreach ($dashboardData['bookings'] as $item) {
+            $numId = (int) preg_replace('/\D+/', '', (string) ($item['id'] ?? ''));
+            if ($numId > 0) {
+                $bookingIds[$numId] = $numId;
+            }
+        }
+
+        if (!empty($bookingIds)) {
+            $placeholders = implode(',', array_fill(0, count($bookingIds), '?'));
+            $attStmt = $pdo->prepare("
+                SELECT booking_id, is_attended, checked_in_at
+                  FROM bookings
+                 WHERE booking_id IN ($placeholders)
+            ");
+            $attStmt->execute(array_values($bookingIds));
+            $attMap = [];
+            while ($r = $attStmt->fetch(PDO::FETCH_ASSOC)) {
+                $attMap[(int) $r['booking_id']] = [
+                    'is_attended'   => in_array($r['is_attended'], [true, 't', 'true', 1, '1'], true),
+                    'checked_in_at' => $r['checked_in_at'],
+                ];
+            }
+
+            foreach ($dashboardData['bookings'] as &$bRow) {
+                $numId = (int) preg_replace('/\D+/', '', (string) ($bRow['id'] ?? ''));
+                if ($numId > 0 && isset($attMap[$numId])) {
+                    $bRow['is_attended']   = $attMap[$numId]['is_attended'];
+                    $bRow['checked_in_at'] = $attMap[$numId]['checked_in_at'];
+                }
+            }
+            unset($bRow);
+        }
+    } catch (Throwable $e) {
+        error_log('[admin-dashboard attendance sync] ' . $e->getMessage());
+    }
+}
+
 $pageTitle  = 'Admin Dashboard';
 $bodyClass  = 'admin-dashboard-page';
 $headerType = 'admin';
@@ -122,6 +163,7 @@ $kpiCards = [
 
 <main class="dashboard-page"
     data-today="<?= dash_e($todayIso) ?>"
+    data-csrf="<?= dash_e((string) $_SESSION['csrf_token']) ?>"
     data-fetch-endpoint="./api/dashboard-data.php"
     data-verify-endpoint="./api/verif-payment.php"
     data-attendance-endpoint="./api/update-attendance.php"
@@ -242,23 +284,23 @@ $kpiCards = [
                         $rowDate    = (string) ($b['date_iso'] ?? '');
                         $isHidden   = ($rowDate !== $todayIso);
                     ?>
-                        <tr data-id="<?= dash_e($b['id']) ?>"
-                            data-name="<?= dash_e(strtolower($b['name'])) ?>"
+                        <tr data-id="<?= dash_e((string) $b['id']) ?>"
+                            data-name="<?= dash_e(strtolower((string) $b['name'])) ?>"
                             data-date="<?= dash_e($rowDate) ?>"
                             data-status="confirmed"
                             data-attended="<?= $isAttended ? '1' : '0' ?>"
                             <?= $isHidden ? 'hidden' : '' ?>>
-                            <td><?= dash_e($b['display_id'] ?? $b['id']) ?></td>
-                            <td><?= dash_e($b['name']) ?></td>
-                            <td><?= dash_e($b['class_name']) ?><br><?= dash_e($b['level']) ?></td>
+                            <td><?= dash_e((string) ($b['display_id'] ?? $b['id'])) ?></td>
+                            <td><?= dash_e((string) $b['name']) ?></td>
+                            <td><?= dash_e((string) $b['class_name']) ?><br><?= dash_e((string) $b['level']) ?></td>
                             <td class="js-class-type-cell"><?= dash_render_class_type($b) ?></td>
                             <td><?= dash_render_date_cell($b) ?></td>
-                            <td><?= dash_e($b['medical']) ?></td>
+                            <td><?= dash_e((string) $b['medical']) ?></td>
                             <td>
                                 <label class="attendance-check <?= $isAttended ? 'is-checked' : '' ?>">
                                     <input type="checkbox"
                                         class="attendance-check__input js-toggle-attendance"
-                                        data-id="<?= dash_e($b['id']) ?>"
+                                        data-id="<?= dash_e((string) $b['id']) ?>"
                                         <?= $isAttended ? 'checked' : '' ?>>
                                     <span class="attendance-check__box" aria-hidden="true">
                                         <i class="ph-bold ph-check"></i>
@@ -270,10 +312,10 @@ $kpiCards = [
                             </td>
                             <td>
                                 <div class="row-actions">
-                                    <button type="button" class="icon-btn js-view-detail" data-id="<?= dash_e($b['id']) ?>" aria-haspopup="dialog" title="View detail">
+                                    <button type="button" class="icon-btn js-view-detail" data-id="<?= dash_e((string) $b['id']) ?>" aria-haspopup="dialog" title="View detail">
                                         <i class="ph-fill ph-eye" style="font-size: 24px;"></i>
                                     </button>
-                                    <button type="button" class="icon-btn js-delete" data-id="<?= dash_e($b['id']) ?>" title="Delete">
+                                    <button type="button" class="icon-btn js-delete" data-id="<?= dash_e((string) $b['id']) ?>" title="Delete">
                                         <i class="ph-fill ph-trash" style="font-size: 23px;"></i>
                                     </button>
                                 </div>
@@ -361,6 +403,126 @@ $kpiCards = [
 
 <script type="application/json" id="dashboard-data">
     <?= json_encode($dashboardData, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) ?>
+</script>
+<script>
+(function () {
+    const mainEl = document.querySelector('main.dashboard-page');
+    if (!mainEl) return;
+
+    const endpoint = mainEl.dataset.attendanceEndpoint || './api/update-attendance.php';
+    const csrfToken = mainEl.dataset.csrf || '';
+    const dataEl = document.getElementById('dashboard-data');
+    let payload = null;
+
+    if (dataEl) {
+        try {
+            payload = JSON.parse(dataEl.textContent || '{}');
+        } catch (_) {
+            payload = null;
+        }
+    }
+
+    function updateCounter() {
+        const rows = Array.from(document.querySelectorAll('#bookingsBody tr[data-id]')).filter((tr) => !tr.hidden);
+        const total = rows.length;
+        const present = rows.filter((tr) => {
+            const cb = tr.querySelector('.js-toggle-attendance');
+            return cb && cb.checked;
+        }).length;
+
+        const attendedCountEl = document.getElementById('attendedCount');
+        const totalCountEl = document.getElementById('totalDailyCount');
+        if (attendedCountEl) attendedCountEl.textContent = String(present);
+        if (totalCountEl) totalCountEl.textContent = String(total);
+    }
+
+    function syncModalAttendance(id, isAttended) {
+        if (payload && Array.isArray(payload.bookings)) {
+            const item = payload.bookings.find((b) => String(b.id) === String(id));
+            if (item) {
+                item.is_attended = isAttended;
+            }
+        }
+        const detailAtt = document.getElementById('detailAttendance');
+        const detailTitle = document.getElementById('detailModalTitle');
+        if (detailAtt && detailTitle && detailTitle.dataset.activeId === String(id)) {
+            detailAtt.textContent = isAttended ? 'Present' : 'Not Arrived Yet';
+        }
+    }
+
+    document.addEventListener('click', (e) => {
+        const viewBtn = e.target.closest('.js-view-detail');
+        const detailTitle = document.getElementById('detailModalTitle');
+        if (viewBtn && detailTitle) {
+            detailTitle.dataset.activeId = String(viewBtn.dataset.id || '');
+            const row = document.querySelector(`#bookingsBody tr[data-id="${CSS.escape(String(viewBtn.dataset.id || ''))}"]`);
+            const cb = row ? row.querySelector('.js-toggle-attendance') : null;
+            const detailAtt = document.getElementById('detailAttendance');
+            if (cb && detailAtt) {
+                setTimeout(() => {
+                    detailAtt.textContent = cb.checked ? 'Present' : 'Not Arrived Yet';
+                }, 0);
+            }
+        }
+    });
+
+    document.addEventListener('change', async (e) => {
+        const cb = e.target.closest('.js-toggle-attendance');
+        if (!cb) return;
+
+        const id = String(cb.dataset.id || '');
+        const nextChecked = cb.checked;
+        const labelWrap = cb.closest('.attendance-check');
+        const labelText = labelWrap ? labelWrap.querySelector('.attendance-check__label') : null;
+        const rowEl = cb.closest('tr[data-id]');
+
+        cb.disabled = true;
+        try {
+            const res = await fetch(endpoint, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-Token': csrfToken
+                },
+                body: JSON.stringify({
+                    id,
+                    is_attended: nextChecked,
+                    csrf_token: csrfToken
+                })
+            });
+
+            const data = await res.json();
+            if (!res.ok || !data.ok) {
+                throw new Error(data.message || 'Gagal menyimpan status check-in.');
+            }
+
+            const confirmedState = Boolean(data.is_attended);
+            cb.checked = confirmedState;
+            if (labelWrap) labelWrap.classList.toggle('is-checked', confirmedState);
+            if (labelText) labelText.textContent = confirmedState ? 'Present' : 'Check In';
+            if (rowEl) rowEl.dataset.attended = confirmedState ? '1' : '0';
+
+            syncModalAttendance(id, confirmedState);
+            updateCounter();
+        } catch (err) {
+            cb.checked = !nextChecked;
+            if (labelWrap) labelWrap.classList.toggle('is-checked', !nextChecked);
+            if (labelText) labelText.textContent = !nextChecked ? 'Present' : 'Check In';
+            updateCounter();
+            alert(err.message || 'Terjadi kesalahan saat menyimpan.');
+        } finally {
+            cb.disabled = false;
+        }
+    });
+
+    const observer = new MutationObserver(updateCounter);
+    const tbody = document.getElementById('bookingsBody');
+    if (tbody) {
+        observer.observe(tbody, { attributes: true, subtree: true, attributeFilter: ['hidden', 'data-attended'] });
+    }
+
+    updateCounter();
+})();
 </script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
 <script src="./assets/js/dashboard.js"></script>
