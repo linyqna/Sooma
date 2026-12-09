@@ -45,6 +45,12 @@ function dash_is_private_accepted(array $b): bool
     return strtolower(trim((string) ($b['status'] ?? ''))) === 'confirmed';
 }
 
+function dash_is_attended(array $b): bool
+{
+    $raw = $b['is_attended'] ?? $b['attended'] ?? false;
+    return ($raw === true || $raw === 't' || $raw === 'true' || $raw === 1 || $raw === '1');
+}
+
 function dash_render_class_type(array $b): string
 {
     $rawType = trim((string) ($b['class_type'] ?? $b['type_class'] ?? $b['type'] ?? 'Regular'));
@@ -78,6 +84,8 @@ function dash_render_date_cell(array $b): string
 
     return $html;
 }
+
+$todayIso = (new DateTimeImmutable('now', new DateTimeZone('Asia/Jakarta')))->format('Y-m-d');
 
 $kpi = $dashboardData['kpi'];
 $kpiCards = [
@@ -113,8 +121,10 @@ $kpiCards = [
 <link rel="stylesheet" href="./assets/css/admin-dashboard.css">
 
 <main class="dashboard-page"
+    data-today="<?= dash_e($todayIso) ?>"
     data-fetch-endpoint="./api/dashboard-data.php"
     data-verify-endpoint="./api/verif-payment.php"
+    data-attendance-endpoint="./api/update-attendance.php"
     data-delete-endpoint="./api/delete-booking.php">
 
     <h1 class="dashboard-title">Dashboard</h1>
@@ -161,7 +171,16 @@ $kpiCards = [
         </div>
     </section>
 
-    <h2 class="section-title" style="margin-top: 20px;">Filter &amp; Search Bar</h2>
+    <div class="schedule-header" style="margin-top: 28px;">
+        <div>
+            <h2 class="section-title" style="margin-top: 0;">Daily Class Attendance</h2>
+            <p class="schedule-subtitle" id="scheduleDateLabel">Confirmed customers scheduled for today</p>
+        </div>
+        <div class="attendance-counter" id="attendanceCounter" aria-live="polite">
+            <i class="ph-fill ph-check-circle" aria-hidden="true"></i>
+            <span><strong id="attendedCount">0</strong> / <span id="totalDailyCount">0</span> Present</span>
+        </div>
+    </div>
 
     <div class="filter-bar" role="search">
         <label class="filter-control filter-control--search">
@@ -170,35 +189,33 @@ $kpiCards = [
                 aria-label="Search by booking ID or customer name">
         </label>
 
-        <div class="filter-control filter-control--date">
+        <div class="filter-control filter-control--date is-active">
             <i class="ph ph-calendar-blank filter-control__icon" aria-hidden="true"></i>
-            <span class="filter-control__text" id="filterDateText">Date</span>
-            <button type="button" class="filter-control__clear" id="filterDateClear" aria-label="Clear date filter" hidden>&times;</button>
-            <input type="date" id="filterDate" aria-label="Filter by date">
+            <span class="filter-control__text" id="filterDateText"><?= dash_e($todayIso) ?></span>
+            <button type="button" class="filter-control__clear" id="filterDateClear" aria-label="Reset to today" title="Reset to today">&times;</button>
+            <input type="date" id="filterDate" value="<?= dash_e($todayIso) ?>" aria-label="Filter by class date">
         </div>
 
         <label class="filter-control filter-control--status">
-            <i class="ph ph-tag filter-control__icon" aria-hidden="true"></i>
-            <select id="filterStatus" aria-label="Filter by payment status">
-                <option value="">All Status</option>
-                <option value="check">Check</option>
-                <option value="pending">Pending</option>
-                <option value="confirmed">Confirmed</option>
-                <option value="rejected">Rejected</option>
+            <i class="ph ph-user-check filter-control__icon" aria-hidden="true"></i>
+            <select id="filterAttendance" aria-label="Filter by attendance status">
+                <option value="">All Attendance</option>
+                <option value="present">Present (Arrived)</option>
+                <option value="absent">Not Arrived Yet</option>
             </select>
             <i class="ph ph-caret-down filter-control__chevron" aria-hidden="true"></i>
         </label>
     </div>
 
-    <section class="table-card" aria-label="Bookings">
+    <section class="table-card" aria-label="Confirmed Daily Class Attendance">
         <div class="table-card__scroll">
             <table class="bookings-table">
                 <colgroup>
                     <col style="width:10.5%">
-                    <col style="width:13.5%">
+                    <col style="width:14.0%">
                     <col style="width:14.5%">
-                    <col style="width:11.5%">
-                    <col style="width:12.5%">
+                    <col style="width:10.5%">
+                    <col style="width:13.0%">
                     <col style="width:14.5%">
                     <col style="width:15.0%">
                     <col style="width:8.0%">
@@ -209,23 +226,28 @@ $kpiCards = [
                         <th scope="col">Name</th>
                         <th scope="col">Class &amp; Level</th>
                         <th scope="col">Type Class</th>
-                        <th scope="col">Date</th>
+                        <th scope="col">Schedule</th>
                         <th scope="col">Medical Note</th>
-                        <th scope="col">Payment Receipt</th>
+                        <th scope="col">Attendance</th>
                         <th scope="col">Action</th>
                     </tr>
                 </thead>
                 <tbody id="bookingsBody">
                     <?php
-                    $bookingsList = (array) $dashboardData['bookings'];
+                    $bookingsList = array_filter((array) $dashboardData['bookings'], function ($b) {
+                        return strtolower(trim((string) ($b['status'] ?? ''))) === 'confirmed';
+                    });
                     foreach ($bookingsList as $b):
-                        $statusKey   = $b['status'];
-                        $statusLabel = $dashboardData['statusLabels'][$statusKey] ?? ucfirst($statusKey);
+                        $isAttended = dash_is_attended($b);
+                        $rowDate    = (string) ($b['date_iso'] ?? '');
+                        $isHidden   = ($rowDate !== $todayIso);
                     ?>
                         <tr data-id="<?= dash_e($b['id']) ?>"
                             data-name="<?= dash_e(strtolower($b['name'])) ?>"
-                            data-date="<?= dash_e($b['date_iso']) ?>"
-                            data-status="<?= dash_e($statusKey) ?>">
+                            data-date="<?= dash_e($rowDate) ?>"
+                            data-status="confirmed"
+                            data-attended="<?= $isAttended ? '1' : '0' ?>"
+                            <?= $isHidden ? 'hidden' : '' ?>>
                             <td><?= dash_e($b['display_id'] ?? $b['id']) ?></td>
                             <td><?= dash_e($b['name']) ?></td>
                             <td><?= dash_e($b['class_name']) ?><br><?= dash_e($b['level']) ?></td>
@@ -233,12 +255,18 @@ $kpiCards = [
                             <td><?= dash_render_date_cell($b) ?></td>
                             <td><?= dash_e($b['medical']) ?></td>
                             <td>
-                                <button type="button"
-                                    class="status-badge status-badge--<?= dash_e($statusKey) ?> js-open-receipt"
-                                    data-id="<?= dash_e($b['id']) ?>"
-                                    aria-haspopup="dialog">
-                                    <?= dash_e($statusLabel) ?>
-                                </button>
+                                <label class="attendance-check <?= $isAttended ? 'is-checked' : '' ?>">
+                                    <input type="checkbox"
+                                        class="attendance-check__input js-toggle-attendance"
+                                        data-id="<?= dash_e($b['id']) ?>"
+                                        <?= $isAttended ? 'checked' : '' ?>>
+                                    <span class="attendance-check__box" aria-hidden="true">
+                                        <i class="ph-bold ph-check"></i>
+                                    </span>
+                                    <span class="attendance-check__label">
+                                        <?= $isAttended ? 'Present' : 'Check In' ?>
+                                    </span>
+                                </label>
                             </td>
                             <td>
                                 <div class="row-actions">
@@ -253,8 +281,8 @@ $kpiCards = [
                         </tr>
                     <?php endforeach; ?>
 
-                    <tr class="bookings-empty" id="bookingsEmpty" <?= !empty($bookingsList) ? 'hidden' : '' ?>>
-                        <td colspan="8">No bookings found.</td>
+                    <tr class="bookings-empty" id="bookingsEmpty" hidden>
+                        <td colspan="8">No confirmed classes scheduled for this date.</td>
                     </tr>
                 </tbody>
             </table>
@@ -272,82 +300,11 @@ $kpiCards = [
     </section>
 </main>
 
-<div class="dash-modal-overlay" id="receiptModal" aria-hidden="true">
-    <div class="dash-modal" role="dialog" aria-modal="true" aria-labelledby="receiptModalTitle" tabindex="-1">
-        <header class="dash-modal__header">
-            <div>
-                <p class="dash-modal__eyebrow">Verify Payment Receipt</p>
-                <h2 class="dash-modal__title" id="receiptModalTitle" data-field="display_id"></h2>
-            </div>
-            <button type="button" class="dash-modal__close" aria-label="Close" data-close>&times;</button>
-        </header>
-
-        <div class="dash-modal__body">
-            <dl class="info-grid info-grid--compact">
-                <div>
-                    <dt>Booking ID</dt>
-                    <dd data-field="display_id"></dd>
-                </div>
-                <div>
-                    <dt>Customer</dt>
-                    <dd data-field="name"></dd>
-                </div>
-                <div>
-                    <dt>Schedule</dt>
-                    <dd data-field="schedule"></dd>
-                </div>
-                <div>
-                    <dt>Coach</dt>
-                    <dd data-field="coach"></dd>
-                </div>
-                <div>
-                    <dt>Total Payment</dt>
-                    <dd class="info-grid__amount" data-field="amount"></dd>
-                </div>
-            </dl>
-
-            <figure class="receipt-figure">
-                <img id="receiptImage" src="" alt="Payment receipt" hidden>
-                <p class="receipt-figure__empty" id="receiptEmpty" hidden>No payment receipt has been uploaded yet.</p>
-            </figure>
-
-            <div class="receipt-feedback" id="receiptFeedback">
-                <label for="rejectionCategory" class="receipt-feedback__label">
-                    Rejection Category <span class="receipt-feedback__hint">(Required if rejected)</span>
-                </label>
-                <select id="rejectionCategory" name="rejection_category" class="receipt-feedback__input">
-                    <option value="">-- Select Rejection Category --</option>
-                    <option value="wrong_receipt">Invalid / Wrong Receipt</option>
-                    <option value="insufficient_funds">Insufficient Amount</option>
-                    <option value="schedule_conflict">Schedule Conflict</option>
-                </select>
-
-                <label for="rejectionReason" class="receipt-feedback__label" style="margin-top: 10px;">
-                    Admin Note / Rejection Reason <span class="receipt-feedback__hint">(Optional detail)</span>
-                </label>
-                <textarea
-                    id="rejectionReason"
-                    class="receipt-feedback__input"
-                    rows="3"
-                    placeholder="e.g., Transfer amount does not match, blurry receipt, or wrong destination account..."></textarea>
-                <p class="receipt-feedback__error" id="rejectionError" hidden>Please select a rejection category before rejecting this payment.</p>
-            </div>
-        </div>
-
-        <footer class="dash-modal__footer">
-            <p class="dash-modal__note" id="receiptNote" hidden></p>
-            <button type="button" class="btn-secondary" id="btnCloseReceipt" data-close hidden>Close</button>
-            <button type="button" class="btn-reject" id="btnReject">Reject</button>
-            <button type="button" class="btn-checked" id="btnApprove">Approve</button>
-        </footer>
-    </div>
-</div>
-
 <div class="dash-modal-overlay" id="detailModal" aria-hidden="true">
     <div class="dash-modal" role="dialog" aria-modal="true" aria-labelledby="detailModalTitle" tabindex="-1">
         <header class="dash-modal__header">
             <div>
-                <p class="dash-modal__eyebrow">Booking Detail</p>
+                <p class="dash-modal__eyebrow">Confirmed Booking Detail</p>
                 <h2 class="dash-modal__title" id="detailModalTitle" data-field="display_id"></h2>
             </div>
             <button type="button" class="dash-modal__close" aria-label="Close" data-close>&times;</button>
@@ -385,7 +342,11 @@ $kpiCards = [
                 </div>
                 <div>
                     <dt>Payment Status</dt>
-                    <dd><span class="status-badge status-badge--static" id="detailStatus"></span></dd>
+                    <dd><span class="status-badge status-badge--static status-badge--confirmed" id="detailStatus">Confirmed</span></dd>
+                </div>
+                <div>
+                    <dt>Attendance</dt>
+                    <dd id="detailAttendance"></dd>
                 </div>
             </dl>
         </div>
