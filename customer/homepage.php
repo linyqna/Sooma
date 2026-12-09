@@ -129,7 +129,7 @@ $pageTitle = 'Sooma Wellness';
             <div class="offer-list">
 
                 <article class="offer-card">
-                    <img src="../assets/images/promo-gen-z.jpg" alt="Calling All Gen Z offer artwork">
+                    <img src="../assets/images/promo-gen-z.png" alt="Calling All Gen Z offer artwork">
 
                     <div class="offer-details">
                         <h3>Calling All Gen Z</h3>
