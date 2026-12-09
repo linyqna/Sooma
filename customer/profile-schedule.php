@@ -31,6 +31,7 @@ if ($userId && isset($pdo) && $pdo instanceof PDO) {
                 coalesce(cs_resched.level, cs.level) as level,
                 coalesce(cs_resched.class_type, cs.class_type) as class_type,
                 coalesce(u_coach_resched.name, u_coach.name) as coach_name,
+                u_coach.name as original_coach_name,
                 coalesce(cs_resched.schedule_date, cs.schedule_date) as active_date,
                 coalesce(cs_resched.start_time, cs.start_time) as active_start_time,
                 coalesce(cs_resched.member_slot, cs.member_slot) as member_slot,
@@ -108,6 +109,7 @@ if ($userId && isset($pdo) && $pdo instanceof PDO) {
                 'original_time'  => $origLabel,
                 'is_rescheduled' => !empty($r['is_rescheduled']) && $r['is_rescheduled'] !== 'f',
                 'coach'          => $r['coach_name'] ?? '-',
+                'original_coach' => $r['original_coach_name'] ?? '-',
                 'class_name'     => $classLabel,
                 'type'           => $classType,
                 'is_private'     => $isPrivate,
@@ -298,21 +300,35 @@ $rescheduledSuccess = isset($_GET['rescheduled']) && $_GET['rescheduled'] === '1
                                     </td>
                                     <td>
                                         <?php if ($row['status'] === 'upcoming'): ?>
-                                            <form class="action-cell" id="form-booking-<?= (int) $row['id'] ?>" method="post" action="timetable.php">
-                                                <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
-                                                <input type="hidden" name="id" value="<?= (int) $row['id'] ?>">
-                                                <input type="hidden" name="action" id="action-input-<?= (int) $row['id'] ?>" value="">
+                                            <?php if (empty($row['is_private']) && empty($row['is_rescheduled'])): ?>
+                                                <form class="action-cell" id="form-booking-<?= (int) $row['id'] ?>" method="post" action="timetable.php">
+                                                    <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
+                                                    <input type="hidden" name="id" value="<?= (int) $row['id'] ?>">
+                                                    <input type="hidden" name="action" value="reschedule">
 
-                                                <?php if (empty($row['is_private'])): ?>
-                                                    <button class="btn-reschedule" type="submit" onclick="document.getElementById('action-input-<?= (int) $row['id'] ?>').value='reschedule';">
+                                                    <button class="btn-reschedule" type="submit">
                                                         Reschedule
                                                     </button>
-                                                <?php endif; ?>
-
-                                                <button class="btn-cancel" type="button" onclick="confirmCancel('form-booking-<?= (int) $row['id'] ?>', 'action-input-<?= (int) $row['id'] ?>')">
-                                                    Cancel
-                                                </button>
-                                            </form>
+                                                </form>
+                                            <?php elseif (!empty($row['is_rescheduled'])): ?>
+                                                <div class="action-cell">
+                                                    <button
+                                                        class="btn-detail js-show-detail"
+                                                        type="button"
+                                                        data-booking-id="#<?= (int) $row['id'] ?>"
+                                                        data-class-name="<?= e($row['class_name']) ?>"
+                                                        data-class-type="<?= e($row['type']) ?>"
+                                                        data-coach="<?= e($row['coach']) ?>"
+                                                        data-original-coach="<?= e($row['original_coach']) ?>"
+                                                        data-schedule="<?= e($row['date_time']) ?>"
+                                                        data-original-schedule="<?= e($row['original_time'] ?: '-') ?>"
+                                                        data-participant="<?= e($row['participant']) ?>">
+                                                        Show Detail
+                                                    </button>
+                                                </div>
+                                            <?php else: ?>
+                                                <span class="action-empty">-</span>
+                                            <?php endif; ?>
                                         <?php else: ?>
                                             <span class="status-label status-label--<?= e($row['result'] ?? 'completed') ?>">
                                                 <?= e(ucfirst($row['result'] ?? 'completed')) ?>
@@ -362,7 +378,112 @@ $rescheduledSuccess = isset($_GET['rescheduled']) && $_GET['rescheduled'] === '1
         </div>
     </main>
 
+    <!-- Modal Show Detail (Rescheduled Booking) -->
+    <div class="schedule-modal" id="scheduleDetailModal" role="dialog" aria-modal="true" aria-labelledby="scheduleModalTitle" hidden>
+        <div class="schedule-modal__backdrop" data-close-modal></div>
+        <div class="schedule-modal__dialog">
+            <div class="schedule-modal__header">
+                <h2 class="schedule-modal__title" id="scheduleModalTitle">Reschedule Detail</h2>
+                <button class="schedule-modal__close" type="button" aria-label="Close detail" data-close-modal>&times;</button>
+            </div>
+
+            <div class="schedule-modal__body">
+                <dl class="schedule-detail-list">
+                    <div class="schedule-detail-list__row">
+                        <dt>Booking ID</dt>
+                        <dd id="detailBookingId">-</dd>
+                    </div>
+                    <div class="schedule-detail-list__row">
+                        <dt>Class &amp; Level</dt>
+                        <dd id="detailClassName">-</dd>
+                    </div>
+                    <div class="schedule-detail-list__row">
+                        <dt>Class Type</dt>
+                        <dd id="detailClassType">-</dd>
+                    </div>
+                    <div class="schedule-detail-list__row">
+                        <dt>Participant</dt>
+                        <dd id="detailParticipant">-</dd>
+                    </div>
+                    <div class="schedule-detail-list__row">
+                        <dt>Initial Schedule</dt>
+                        <dd id="detailOriginalSchedule">-</dd>
+                    </div>
+                    <div class="schedule-detail-list__row">
+                        <dt>Initial Coach</dt>
+                        <dd id="detailOriginalCoach">-</dd>
+                    </div>
+                    <div class="schedule-detail-list__row">
+                        <dt>New Schedule</dt>
+                        <dd id="detailNewSchedule">-</dd>
+                    </div>
+                    <div class="schedule-detail-list__row">
+                        <dt>New Coach</dt>
+                        <dd id="detailNewCoach">-</dd>
+                    </div>
+                    <div class="schedule-detail-list__row">
+                        <dt>Status</dt>
+                        <dd><span class="schedule-detail-badge">Rescheduled (1/1 Used)</span></dd>
+                    </div>
+                </dl>
+            </div>
+
+            <div class="schedule-modal__footer">
+                <button class="schedule-modal__btn-close" type="button" data-close-modal>Close</button>
+            </div>
+        </div>
+    </div>
+
     <?php include __DIR__ . '/../includes/footer.php'; ?>
+
+    <script>
+        (function () {
+            'use strict';
+
+            var modal = document.getElementById('scheduleDetailModal');
+            if (!modal) return;
+
+            var lastTrigger = null;
+
+            function openDetailModal(btn) {
+                lastTrigger = btn;
+                document.getElementById('detailBookingId').textContent = btn.getAttribute('data-booking-id') || '-';
+                document.getElementById('detailClassName').textContent = btn.getAttribute('data-class-name') || '-';
+                document.getElementById('detailClassType').textContent = btn.getAttribute('data-class-type') || '-';
+                document.getElementById('detailParticipant').textContent = btn.getAttribute('data-participant') || '-';
+                document.getElementById('detailOriginalSchedule').textContent = btn.getAttribute('data-original-schedule') || '-';
+                document.getElementById('detailOriginalCoach').textContent = btn.getAttribute('data-original-coach') || '-';
+                document.getElementById('detailNewSchedule').textContent = btn.getAttribute('data-schedule') || '-';
+                document.getElementById('detailNewCoach').textContent = btn.getAttribute('data-coach') || '-';
+
+                modal.hidden = false;
+                var closeBtn = modal.querySelector('.schedule-modal__close');
+                if (closeBtn) closeBtn.focus();
+            }
+
+            function closeDetailModal() {
+                if (modal.hidden) return;
+                modal.hidden = true;
+                if (lastTrigger) lastTrigger.focus();
+            }
+
+            document.querySelectorAll('.js-show-detail').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    openDetailModal(btn);
+                });
+            });
+
+            modal.querySelectorAll('[data-close-modal]').forEach(function (el) {
+                el.addEventListener('click', closeDetailModal);
+            });
+
+            document.addEventListener('keydown', function (e) {
+                if (e.key === 'Escape' && !modal.hidden) {
+                    closeDetailModal();
+                }
+            });
+        })();
+    </script>
 
 </body>
 
