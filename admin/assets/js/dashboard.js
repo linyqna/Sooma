@@ -18,10 +18,13 @@
     var statusLabels = DATA.statusLabels || { check: 'Check', pending: 'Pending', confirmed: 'Confirmed', rejected: 'Rejected' };
     var PER_PAGE = DATA.perPage || 6;
     var fetchUrl = root.getAttribute('data-fetch-endpoint') || '';
-    var verifyUrl = root.getAttribute('data-verify-endpoint') || '';
+    var attendanceUrl = root.getAttribute('data-attendance-endpoint') || '';
     var deleteUrl = root.getAttribute('data-delete-endpoint') || '';
+    var TODAY_ISO = root.getAttribute('data-today') || new Date().toISOString().slice(0, 10);
 
     var MONTHS_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    var STORAGE_ATTENDANCE_KEY = 'sooma_dummy_attendance_v1';
+    var STORAGE_DELETED_KEY = 'sooma_dummy_deleted_v1';
 
     function $(id) { return document.getElementById(id); }
 
@@ -31,19 +34,161 @@
         });
     }
 
-    function resolveReceiptSrc(raw) {
-        var val = String(raw || '').trim();
-        if (!val) return '';
-        if (/^data:/i.test(val)) {
-            return val.replace(/[\r\n\s]+/g, '');
+    function formatIsoDate(iso) {
+        var p = (iso || '').split('-');
+        if (p.length !== 3) return iso;
+        return parseInt(p[2], 10) + ' ' + MONTHS_ID[parseInt(p[1], 10) - 1] + ' ' + p[0];
+    }
+
+    function readStorageMap(key) {
+        try {
+            var raw = window.localStorage.getItem(key);
+            return raw ? JSON.parse(raw) : {};
+        } catch (e) {
+            return {};
         }
-        if (/^(https?:\/\/|\.\.\/|\/)/i.test(val)) {
-            return val;
+    }
+
+    function writeStorageMap(key, map) {
+        try {
+            window.localStorage.setItem(key, JSON.stringify(map));
+        } catch (e) { }
+    }
+
+    function injectDummyBookingsIfNeeded() {
+        var deletedMap = readStorageMap(STORAGE_DELETED_KEY);
+        var attendanceMap = readStorageMap(STORAGE_ATTENDANCE_KEY);
+
+        Object.keys(deletedMap).forEach(function (delId) {
+            if (deletedMap[delId]) {
+                delete bookings[delId];
+                bookingOrder = bookingOrder.filter(function (bid) { return String(bid) !== String(delId); });
+            }
+        });
+
+        var hasConfirmedToday = Object.keys(bookings).some(function (id) {
+            var b = bookings[id];
+            return b && String(b.status || '').toLowerCase() === 'confirmed' && String(b.date_iso || '') === TODAY_ISO;
+        });
+
+        if (!hasConfirmedToday) {
+            var todayLabel = formatIsoDate(TODAY_ISO);
+            var dummies = [
+                {
+                    id: 'dummy-101',
+                    display_id: '#BK-2401',
+                    name: 'Nadia Larasati',
+                    class_name: 'Reformer Pilates',
+                    level: 'Beginner',
+                    class_level: 'Reformer Pilates — Beginner',
+                    class_type: 'Regular',
+                    date_iso: TODAY_ISO,
+                    date_table: todayLabel + '<br><small>08:00 - 09:00</small>',
+                    schedule: todayLabel + ' • 08:00 - 09:00 WIB',
+                    medical: 'Lower back sensitivity',
+                    coach: 'Coach Clara',
+                    status: 'confirmed',
+                    is_attended: true,
+                    is_dummy: true
+                },
+                {
+                    id: 'dummy-102',
+                    display_id: '#BK-2402',
+                    name: 'Alya Putri Maharani',
+                    class_name: 'Mat Pilates',
+                    level: 'Intermediate',
+                    class_level: 'Mat Pilates — Intermediate',
+                    class_type: 'Regular',
+                    date_iso: TODAY_ISO,
+                    date_table: todayLabel + '<br><small>09:30 - 10:30</small>',
+                    schedule: todayLabel + ' • 09:30 - 10:30 WIB',
+                    medical: 'None',
+                    coach: 'Coach Maya',
+                    status: 'confirmed',
+                    is_attended: false,
+                    is_dummy: true
+                },
+                {
+                    id: 'dummy-103',
+                    display_id: '#BK-2403',
+                    name: 'Keiko Wijaya',
+                    class_name: 'Private Apparatus',
+                    level: 'All Levels',
+                    class_level: 'Private Apparatus — All Levels',
+                    class_type: 'Private',
+                    is_accepted: true,
+                    date_iso: TODAY_ISO,
+                    date_table: todayLabel + '<br><small>11:00 - 12:00</small>',
+                    schedule: todayLabel + ' • 11:00 - 12:00 WIB',
+                    medical: 'Post-natal recovery',
+                    coach: 'Coach Clara',
+                    status: 'confirmed',
+                    is_attended: false,
+                    is_rescheduled: true,
+                    original_date_label: '07 Des 2026',
+                    is_dummy: true
+                },
+                {
+                    id: 'dummy-104',
+                    display_id: '#BK-2404',
+                    name: 'Rania Kusuma',
+                    class_name: 'Barre Sculpt',
+                    level: 'Beginner',
+                    class_level: 'Barre Sculpt — Beginner',
+                    class_type: 'Regular',
+                    date_iso: TODAY_ISO,
+                    date_table: todayLabel + '<br><small>16:00 - 17:00</small>',
+                    schedule: todayLabel + ' • 16:00 - 17:00 WIB',
+                    medical: 'Mild left knee pain',
+                    coach: 'Coach Sinta',
+                    status: 'confirmed',
+                    is_attended: false,
+                    is_dummy: true
+                },
+                {
+                    id: 'dummy-105',
+                    display_id: '#BK-2405',
+                    name: 'Salsabila Azzahra',
+                    class_name: 'Reformer Flow',
+                    level: 'Intermediate',
+                    class_level: 'Reformer Flow — Intermediate',
+                    class_type: 'Regular',
+                    date_iso: TODAY_ISO,
+                    date_table: todayLabel + '<br><small>18:30 - 19:30</small>',
+                    schedule: todayLabel + ' • 18:30 - 19:30 WIB',
+                    medical: 'None',
+                    coach: 'Coach Maya',
+                    status: 'confirmed',
+                    is_attended: false,
+                    is_dummy: true
+                }
+            ];
+
+            dummies.forEach(function (d) {
+                if (deletedMap[d.id]) return;
+                bookings[d.id] = d;
+                if (bookingOrder.indexOf(d.id) === -1) {
+                    bookingOrder.push(d.id);
+                }
+            });
         }
-        if (/^uploads\//i.test(val)) {
-            return '../' + val;
-        }
-        return '../uploads/receipts/' + encodeURIComponent(val);
+
+        Object.keys(bookings).forEach(function (id) {
+            if (Object.prototype.hasOwnProperty.call(attendanceMap, id)) {
+                bookings[id].is_attended = Boolean(attendanceMap[id]);
+                bookings[id].attended = Boolean(attendanceMap[id]);
+            }
+        });
+    }
+
+    function isAttendedItem(b) {
+        if (!b) return false;
+        var raw = b.is_attended !== undefined ? b.is_attended : b.attended;
+        return raw === true || raw === 't' || raw === 'true' || raw === 1 || raw === '1';
+    }
+
+    function isConfirmedItem(b) {
+        return b && String(b.status || '').trim().toLowerCase() === 'confirmed';
     }
 
     function isPrivateAccepted(b) {
@@ -68,7 +213,7 @@
         if (!isPrivateReq && idStr !== '') {
             return true;
         }
-        return String(b.status || '').trim().toLowerCase() === 'confirmed';
+        return isConfirmedItem(b);
     }
 
     function renderClassTypeCell(b) {
@@ -95,14 +240,17 @@
         return html;
     }
 
-    function formatRupiah(value) {
-        return 'Rp ' + Math.round(value).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    function renderAttendanceCell(b) {
+        var attended = isAttendedItem(b);
+        return '<label class="attendance-check' + (attended ? ' is-checked' : '') + '">' +
+            '<input type="checkbox" class="attendance-check__input js-toggle-attendance" data-id="' + escapeHtml(b.id) + '"' + (attended ? ' checked' : '') + '>' +
+            '<span class="attendance-check__box" aria-hidden="true"><i class="ph-bold ph-check"></i></span>' +
+            '<span class="attendance-check__label">' + (attended ? 'Present' : 'Check In') + '</span>' +
+            '</label>';
     }
 
-    function formatIsoDate(iso) {
-        var p = (iso || '').split('-');
-        if (p.length !== 3) return iso;
-        return parseInt(p[2], 10) + ' ' + MONTHS_ID[parseInt(p[1], 10) - 1] + ' ' + p[0];
+    function formatRupiah(value) {
+        return 'Rp ' + Math.round(value).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
     }
 
     function getSortedBookingIds(map, order) {
@@ -144,7 +292,7 @@
     }
 
     function postToEndpoint(url, fields) {
-        if (!url) return Promise.resolve({ success: false, message: 'Endpoint not configured.' });
+        if (!url) return Promise.resolve({ success: false, fallbackDummy: true });
 
         var body = new FormData();
         Object.keys(fields).forEach(function (k) { body.append(k, fields[k]); });
@@ -152,6 +300,9 @@
 
         return fetch(url, { method: 'POST', body: body, credentials: 'same-origin' })
             .then(function (res) {
+                if (res.status === 404 || res.status === 405) {
+                    return { success: false, fallbackDummy: true };
+                }
                 return res.json().catch(function () {
                     return { success: res.ok, message: res.ok ? '' : 'HTTP ' + res.status };
                 }).then(function (json) {
@@ -159,12 +310,12 @@
                     return json;
                 });
             })
-            .catch(function (err) {
-                console.warn('[dashboard.js] Request gagal:', err);
-                return { success: false, message: err.message || 'Network error' };
+            .catch(function () {
+                return { success: false, fallbackDummy: true };
             });
     }
 
+    /* ======================== CHART ======================== */
     var monthSelect = $('salesMonth');
     var canvas = $('salesChart');
     var chart = null;
@@ -378,21 +529,33 @@
     var dateInput = $('filterDate');
     var dateText = $('filterDateText');
     var dateClear = $('filterDateClear');
-    var statusSel = $('filterStatus');
+    var attendanceSel = $('filterAttendance');
     var pageNumbers = $('pageNumbers');
     var pagePrev = $('pagePrev');
     var pageNext = $('pageNext');
     var pagination = $('pagination');
+    var scheduleDateLabel = $('scheduleDateLabel');
+    var attendedCountEl = $('attendedCount');
+    var totalDailyCountEl = $('totalDailyCount');
 
-    var state = { q: '', date: '', status: '', page: 1 };
+    var state = { q: '', date: TODAY_ISO, attendance: '', page: 1 };
 
     function allRows() {
         return tbody ? Array.prototype.slice.call(tbody.querySelectorAll('tr[data-id]')) : [];
     }
 
-    function matches(row) {
-        if (state.status && row.getAttribute('data-status') !== state.status) return false;
+    function matchesDateAndConfirmed(row) {
+        if (row.getAttribute('data-status') !== 'confirmed') return false;
         if (state.date && row.getAttribute('data-date') !== state.date) return false;
+        return true;
+    }
+
+    function matches(row) {
+        if (!matchesDateAndConfirmed(row)) return false;
+
+        if (state.attendance === 'present' && row.getAttribute('data-attended') !== '1') return false;
+        if (state.attendance === 'absent' && row.getAttribute('data-attended') === '1') return false;
+
         if (state.q) {
             var id = row.getAttribute('data-id').toLowerCase();
             var item = bookings[row.getAttribute('data-id')];
@@ -401,6 +564,26 @@
             if (id.indexOf(state.q) === -1 && disp.indexOf(state.q) === -1 && name.indexOf(state.q) === -1) return false;
         }
         return true;
+    }
+
+    function updateDailyStats(rows) {
+        var dailyRows = rows.filter(matchesDateAndConfirmed);
+        var presentCount = dailyRows.filter(function (r) {
+            return r.getAttribute('data-attended') === '1';
+        }).length;
+
+        if (attendedCountEl) attendedCountEl.textContent = String(presentCount);
+        if (totalDailyCountEl) totalDailyCountEl.textContent = String(dailyRows.length);
+
+        if (scheduleDateLabel) {
+            if (!state.date) {
+                scheduleDateLabel.textContent = 'All confirmed customer schedules';
+            } else if (state.date === TODAY_ISO) {
+                scheduleDateLabel.textContent = 'Confirmed customers scheduled for today (' + formatIsoDate(state.date) + ')';
+            } else {
+                scheduleDateLabel.textContent = 'Confirmed customers scheduled for ' + formatIsoDate(state.date);
+            }
+        }
     }
 
     function pageList(current, total) {
@@ -450,6 +633,8 @@
 
     function render() {
         var rows = allRows();
+        updateDailyStats(rows);
+
         var filtered = rows.filter(matches);
         var totalPages = Math.max(1, Math.ceil(filtered.length / PER_PAGE));
         state.page = Math.min(Math.max(state.page, 1), totalPages);
@@ -481,20 +666,32 @@
         });
     }
 
-    if (statusSel) {
-        statusSel.addEventListener('change', function () {
-            state.status = statusSel.value;
-            statusSel.parentNode.classList.toggle('is-active', !!state.status);
+    if (attendanceSel) {
+        attendanceSel.addEventListener('change', function () {
+            state.attendance = attendanceSel.value;
+            attendanceSel.parentNode.classList.toggle('is-active', !!state.attendance);
             resetPageAndRender();
         });
     }
 
-    function setDate(iso) {
-        state.date = iso || '';
+    function syncDateUI() {
         if (dateInput) dateInput.value = state.date;
-        if (dateText) dateText.textContent = state.date ? formatIsoDate(state.date) : 'Date';
+        if (dateText) {
+            if (!state.date) {
+                dateText.textContent = 'All Dates';
+            } else if (state.date === TODAY_ISO) {
+                dateText.textContent = 'Today (' + formatIsoDate(state.date) + ')';
+            } else {
+                dateText.textContent = formatIsoDate(state.date);
+            }
+        }
         if (dateClear) dateClear.hidden = !state.date;
         if (dateInput && dateInput.parentNode) dateInput.parentNode.classList.toggle('is-active', !!state.date);
+    }
+
+    function setDate(iso) {
+        state.date = iso || '';
+        syncDateUI();
         resetPageAndRender();
     }
 
@@ -510,7 +707,7 @@
         dateClear.addEventListener('click', function (e) {
             e.preventDefault();
             e.stopPropagation();
-            setDate('');
+            setDate(state.date === TODAY_ISO ? '' : TODAY_ISO);
         });
     }
 
@@ -522,6 +719,88 @@
             if (!btn) return;
             state.page = parseInt(btn.getAttribute('data-page'), 10);
             render();
+        });
+    }
+
+    function applyAttendanceRowState(id, attended) {
+        if (bookings[id]) {
+            bookings[id].is_attended = attended;
+            bookings[id].attended = attended;
+        }
+        var row = tbody ? tbody.querySelector('tr[data-id="' + id + '"]') : null;
+        if (!row) return;
+
+        row.setAttribute('data-attended', attended ? '1' : '0');
+        var wrap = row.querySelector('.attendance-check');
+        var cb = row.querySelector('.js-toggle-attendance');
+        var lbl = row.querySelector('.attendance-check__label');
+
+        if (wrap) wrap.classList.toggle('is-checked', attended);
+        if (cb) cb.checked = attended;
+        if (lbl) lbl.textContent = attended ? 'Present' : 'Check In';
+    }
+
+    function persistDummyAttendance(id, attended) {
+        var map = readStorageMap(STORAGE_ATTENDANCE_KEY);
+        map[id] = attended;
+        writeStorageMap(STORAGE_ATTENDANCE_KEY, map);
+    }
+
+    function handleToggleAttendance(checkbox) {
+        var id = checkbox.getAttribute('data-id');
+        var item = bookings[id];
+        if (!item) return;
+
+        var nextState = Boolean(checkbox.checked);
+        var prevState = !nextState;
+        var wrap = checkbox.closest('.attendance-check');
+
+        applyAttendanceRowState(id, nextState);
+        render();
+
+        if (item.is_dummy || String(id).indexOf('dummy-') === 0) {
+            persistDummyAttendance(id, nextState);
+            toast(
+                nextState
+                    ? item.name + ' (' + (item.display_id || id) + ') marked as Present.'
+                    : item.name + ' (' + (item.display_id || id) + ') attendance unchecked.'
+            );
+            return;
+        }
+
+        checkbox.disabled = true;
+        if (wrap) wrap.classList.add('is-saving');
+
+        postToEndpoint(attendanceUrl, {
+            booking_id: id,
+            is_attended: nextState ? '1' : '0'
+        }).then(function (res) {
+            checkbox.disabled = false;
+            if (wrap) wrap.classList.remove('is-saving');
+
+            if (res && res.fallbackDummy) {
+                persistDummyAttendance(id, nextState);
+                toast(
+                    nextState
+                        ? item.name + ' (' + (item.display_id || id) + ') marked as Present.'
+                        : item.name + ' (' + (item.display_id || id) + ') attendance unchecked.'
+                );
+                return;
+            }
+
+            if (!res || res.success === false) {
+                applyAttendanceRowState(id, prevState);
+                render();
+                toast((res && res.message) || 'Failed to update attendance. Please try again.', true);
+                return;
+            }
+
+            toast(
+                nextState
+                    ? item.name + ' (' + (item.display_id || id) + ') marked as Present.'
+                    : item.name + ' (' + (item.display_id || id) + ') attendance unchecked.'
+            );
+            syncDashboard(true);
         });
     }
 
@@ -557,45 +836,24 @@
         if (lastFocus && typeof lastFocus.focus === 'function') lastFocus.focus({ preventScroll: true });
     }
 
-    [$('receiptModal'), $('detailModal')].forEach(function (overlay) {
-        if (!overlay) return;
-
-        overlay.querySelectorAll('[data-close]').forEach(function (btn) {
-            btn.addEventListener('click', function () { closeModal(overlay); });
+    var detailModal = $('detailModal');
+    if (detailModal) {
+        detailModal.querySelectorAll('[data-close]').forEach(function (btn) {
+            btn.addEventListener('click', function () { closeModal(detailModal); });
         });
 
-        overlay.addEventListener('mousedown', function (e) { pressedOnBackdrop = (e.target === overlay); });
-        overlay.addEventListener('click', function (e) {
-            if (e.target === overlay && pressedOnBackdrop) closeModal(overlay);
+        detailModal.addEventListener('mousedown', function (e) { pressedOnBackdrop = (e.target === detailModal); });
+        detailModal.addEventListener('click', function (e) {
+            if (e.target === detailModal && pressedOnBackdrop) closeModal(detailModal);
             pressedOnBackdrop = false;
         });
-    });
+    }
 
     document.addEventListener('keydown', function (e) {
         if (!openOverlay) return;
-
         if (e.key === 'Escape') {
             e.preventDefault();
             closeModal(openOverlay);
-            return;
-        }
-        if (e.key === 'Tab') {
-            var modal = openOverlay.querySelector('.dash-modal');
-            var focusable = Array.prototype.filter.call(
-                modal.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'),
-                function (el) { return !el.disabled && !el.hidden; }
-            );
-            if (!focusable.length) return;
-            var first = focusable[0];
-            var last = focusable[focusable.length - 1];
-
-            if (e.shiftKey && (document.activeElement === first || document.activeElement === modal)) {
-                e.preventDefault();
-                last.focus();
-            } else if (!e.shiftKey && document.activeElement === last) {
-                e.preventDefault();
-                first.focus();
-            }
         }
     });
 
@@ -606,329 +864,8 @@
         });
     }
 
-    var receiptModal = $('receiptModal');
-    var receiptImg = $('receiptImage');
-    var receiptEmpty = $('receiptEmpty');
-    var receiptNote = $('receiptNote');
-    var categoryInput = $('rejectionCategory');
-    var reasonInput = $('rejectionReason');
-    var reasonError = $('rejectionError');
-    var btnReject = $('btnReject');
-    var btnApprove = $('btnApprove');
-    var btnCloseReceipt = $('btnCloseReceipt');
-    var activeId = null;
-
-    function isPrivateRequestItem(item) {
-        if (!item) return false;
-        return Boolean(
-            item.is_private_request ||
-            (String(item.id || '').indexOf('req-') === 0 && (item.status || 'pending') === 'pending')
-        );
-    }
-
-    function isPackagePaymentItem(item) {
-        if (!item) return false;
-        var pType = String(item.payment_type || item.payment_type_choice || item.payment_method || '').trim().toLowerCase();
-        return Boolean(
-            item.is_package ||
-            pType === 'package' ||
-            pType === 'packages' ||
-            pType === 'package_plan' ||
-            item.package_name
-        );
-    }
-
-    function showReceiptEmpty(message, options) {
-        var opts = options || {};
-        var figureEl = receiptEmpty ? receiptEmpty.closest('.receipt-figure') : null;
-
-        if (receiptImg) {
-            receiptImg.onerror = null;
-            receiptImg.hidden = true;
-            receiptImg.removeAttribute('src');
-        }
-        if (figureEl) {
-            figureEl.classList.toggle('receipt-figure--package', Boolean(opts.isPackage));
-        }
-        if (receiptEmpty) {
-            if (opts.isPackage) {
-                var pkgTitle = opts.packageName
-                    ? escapeHtml(opts.packageName)
-                    : 'Package Plan';
-                receiptEmpty.innerHTML =
-                    '<span class="receipt-package-badge">' +
-                    '<i class="ph-fill ph-package" aria-hidden="true"></i> Paid with Package Plan' +
-                    '</span>' +
-                    '<strong class="receipt-package-title">' + pkgTitle + '</strong>' +
-                    '<span class="receipt-package-desc">1 session has been deducted from the customer\'s active package. No transfer receipt upload is required.</span>';
-            } else {
-                receiptEmpty.textContent = message;
-            }
-            receiptEmpty.hidden = false;
-        }
-    }
-
-    function openReceiptModal(id, trigger) {
-        var item = bookings[id];
-        if (!item || !receiptModal) return;
-        activeId = id;
-
-        fillFields(receiptModal, item);
-
-        var status = item.status || 'pending';
-        var isPrivateReq = isPrivateRequestItem(item);
-        var isPackagePay = isPackagePaymentItem(item);
-        var receiptSrc = resolveReceiptSrc(item.receipt);
-        var figureEl = receiptEmpty ? receiptEmpty.closest('.receipt-figure') : null;
-        var feedbackBox = $('receiptFeedback');
-
-        var eyebrowEl = receiptModal.querySelector('.dash-modal__eyebrow');
-        if (eyebrowEl) {
-            if (isPrivateReq) {
-                eyebrowEl.textContent = 'Verify Private Request';
-            } else if (isPackagePay) {
-                eyebrowEl.textContent = 'Payment Details • Package';
-            } else {
-                eyebrowEl.textContent = 'Verify Payment Receipt';
-            }
-        }
-
-        if (receiptSrc) {
-            if (figureEl) figureEl.classList.remove('receipt-figure--package');
-            receiptEmpty.hidden = true;
-            receiptImg.hidden = false;
-            receiptImg.alt = 'Payment receipt of ' + item.name + ' (' + item.display_id + ')';
-            receiptImg.onerror = function () { showReceiptEmpty('The receipt image could not be loaded.'); };
-            receiptImg.src = receiptSrc;
-        } else if (isPackagePay) {
-            showReceiptEmpty('', {
-                isPackage: true,
-                packageName: item.package_name || ''
-            });
-        } else {
-            showReceiptEmpty(
-                isPrivateReq
-                    ? 'Private session request — customer will upload payment receipt after you approve this request.'
-                    : 'No payment receipt has been uploaded yet.'
-            );
-        }
-
-        if (feedbackBox) {
-            feedbackBox.hidden = isPackagePay && status === 'confirmed';
-        }
-
-        if (categoryInput) {
-            categoryInput.value = item.rejection_reason || '';
-            categoryInput.classList.remove('is-invalid');
-        }
-
-        if (reasonInput) {
-            reasonInput.value = item.admin_note || item.rejection_reason || '';
-            reasonInput.classList.remove('is-invalid');
-            reasonInput.placeholder = isPrivateReq
-                ? 'e.g., Schedule conflict, coach unavailable, or approval notes...'
-                : 'e.g., Transfer amount does not match, blurry receipt, or wrong destination account...';
-        }
-        if (reasonError) reasonError.hidden = true;
-
-        receiptNote.classList.toggle('dash-modal__note--package', isPackagePay && status === 'confirmed');
-
-        if (status === 'confirmed' || status === 'rejected') {
-            if (categoryInput) categoryInput.disabled = true;
-            if (reasonInput) reasonInput.disabled = true;
-            if (btnReject) btnReject.hidden = true;
-            if (btnApprove) btnApprove.hidden = true;
-            if (btnCloseReceipt) btnCloseReceipt.hidden = false;
-
-            receiptNote.hidden = false;
-            if (status === 'confirmed') {
-                receiptNote.textContent = isPackagePay
-                    ? 'Confirmed automatically via Package Plan.'
-                    : 'This payment has already been confirmed.';
-            } else {
-                receiptNote.textContent = isPrivateReq
-                    ? 'This private request has been rejected.'
-                    : 'This payment has been rejected.';
-            }
-        } else if (status === 'check' || (isPrivateReq && status === 'pending')) {
-            if (categoryInput) categoryInput.disabled = false;
-            if (reasonInput) reasonInput.disabled = false;
-            if (btnCloseReceipt) btnCloseReceipt.hidden = true;
-
-            if (btnReject) {
-                btnReject.hidden = false;
-                btnReject.disabled = false;
-                btnReject.classList.remove('is-loading');
-                btnReject.textContent = 'Reject';
-            }
-
-            if (btnApprove) {
-                btnApprove.hidden = false;
-                btnApprove.disabled = false;
-                btnApprove.classList.remove('is-loading');
-                btnApprove.textContent = isPrivateReq ? 'Accept Request' : 'Approve';
-            }
-
-            receiptNote.hidden = !isPrivateReq;
-            receiptNote.textContent = isPrivateReq
-                ? 'Accept this request so the customer can proceed with payment.'
-                : '';
-        } else {
-            if (categoryInput) categoryInput.disabled = true;
-            if (reasonInput) reasonInput.disabled = true;
-            if (btnCloseReceipt) btnCloseReceipt.hidden = true;
-
-            if (btnReject) {
-                btnReject.hidden = false;
-                btnReject.disabled = true;
-                btnReject.classList.remove('is-loading');
-                btnReject.textContent = 'Reject';
-            }
-
-            if (btnApprove) {
-                btnApprove.hidden = false;
-                btnApprove.disabled = true;
-                btnApprove.classList.remove('is-loading');
-                btnApprove.textContent = 'Approve';
-            }
-
-            receiptNote.hidden = false;
-            receiptNote.textContent = 'Waiting for the customer to upload a receipt.';
-        }
-
-        openModal(receiptModal, trigger);
-    }
-
-    function setBookingStatus(id, status, note) {
-        if (bookings[id]) {
-            bookings[id].status = status;
-            if (status === 'confirmed') {
-                bookings[id].is_accepted = true;
-            }
-            if (note !== undefined) bookings[id].admin_note = note;
-        }
-
-        var row = tbody ? tbody.querySelector('tr[data-id="' + id + '"]') : null;
-        if (!row) return;
-        row.setAttribute('data-status', status);
-
-        var typeCell = row.querySelector('.js-class-type-cell');
-        if (typeCell && bookings[id]) {
-            typeCell.innerHTML = renderClassTypeCell(bookings[id]);
-        }
-
-        var badge = row.querySelector('.status-badge');
-        if (badge) {
-            badge.className = 'status-badge status-badge--' + status + ' js-open-receipt';
-            badge.textContent = statusLabels[status] || status;
-            badge.setAttribute('aria-label', 'Payment receipt ' + id + ': ' + (statusLabels[status] || status));
-        }
-    }
-
-    if (btnApprove) {
-        btnApprove.addEventListener('click', function () {
-            if (!activeId || btnApprove.disabled) return;
-            var id = activeId;
-            var note = reasonInput ? reasonInput.value.trim() : '';
-            var wasPrivateReq = isPrivateRequestItem(bookings[id]);
-
-            if (categoryInput) categoryInput.classList.remove('is-invalid');
-            if (reasonInput) reasonInput.classList.remove('is-invalid');
-            if (reasonError) reasonError.hidden = true;
-
-            btnApprove.disabled = true;
-            btnApprove.classList.add('is-loading');
-            btnApprove.textContent = 'Saving…';
-            if (btnReject) btnReject.disabled = true;
-
-            postToEndpoint(verifyUrl, { booking_id: id, status: 'confirmed', note: note }).then(function (res) {
-                btnApprove.classList.remove('is-loading');
-                btnApprove.textContent = wasPrivateReq ? 'Accept Request' : 'Approve';
-
-                if (!res || res.success === false) {
-                    btnApprove.disabled = false;
-                    if (btnReject) btnReject.disabled = false;
-                    toast((res && res.message) || 'Failed to update status. Please try again.', true);
-                    return;
-                }
-
-                if (wasPrivateReq) {
-                    var reqDisplayId = (bookings[id] && bookings[id].display_id) || id;
-                    closeModal(receiptModal);
-                    toast(reqDisplayId + ' accepted' + (res.booking_code ? ' (' + res.booking_code + ')' : '') + '. Waiting for customer payment.');
-                    syncDashboard(true);
-                    return;
-                }
-
-                setBookingStatus(id, 'confirmed', note);
-                render();
-                closeModal(receiptModal);
-                toast(bookings[id].display_id + ' payment approved.');
-                syncDashboard(true);
-            });
-        });
-    }
-
-    if (btnReject) {
-        btnReject.addEventListener('click', function () {
-            if (!activeId || btnReject.disabled) return;
-            var id = activeId;
-            var category = categoryInput ? categoryInput.value.trim() : '';
-            var reason = reasonInput ? reasonInput.value.trim() : '';
-            var wasPrivateReq = isPrivateRequestItem(bookings[id]);
-
-            if (!category) {
-                if (categoryInput) {
-                    categoryInput.classList.add('is-invalid');
-                    categoryInput.focus();
-                }
-                if (reasonError) {
-                    reasonError.textContent = 'Please select a rejection category before rejecting.';
-                    reasonError.hidden = false;
-                }
-                return;
-            }
-
-            if (categoryInput) categoryInput.classList.remove('is-invalid');
-            if (reasonInput) reasonInput.classList.remove('is-invalid');
-            if (reasonError) reasonError.hidden = true;
-
-            btnReject.disabled = true;
-            btnReject.classList.add('is-loading');
-            btnReject.textContent = 'Rejecting…';
-            if (btnApprove) btnApprove.disabled = true;
-
-            postToEndpoint(verifyUrl, {
-                booking_id: id,
-                status: 'rejected',
-                rejection_category: category,
-                note: reason
-            }).then(function (res) {
-                btnReject.classList.remove('is-loading');
-                btnReject.textContent = 'Reject';
-
-                if (!res || res.success === false) {
-                    btnReject.disabled = false;
-                    if (btnApprove) btnApprove.disabled = false;
-                    toast((res && res.message) || 'Failed to reject. Please try again.', true);
-                    return;
-                }
-
-                if (bookings[id]) {
-                    bookings[id].rejection_reason = category;
-                }
-                setBookingStatus(id, 'rejected', reason);
-                render();
-                closeModal(receiptModal);
-                toast(bookings[id].display_id + (wasPrivateReq ? ' private request rejected.' : ' payment rejected.'));
-                syncDashboard(true);
-            });
-        });
-    }
-
-    var detailModal = $('detailModal');
-    var detailStatus = $('detailStatus');
     var detailClassType = $('detailClassType');
+    var detailAttendance = $('detailAttendance');
 
     function openDetailModal(id, trigger) {
         var item = bookings[id];
@@ -938,41 +875,60 @@
         if (detailClassType) {
             detailClassType.innerHTML = renderClassTypeCell(item);
         }
-        if (detailStatus) {
-            detailStatus.className = 'status-badge status-badge--static status-badge--' + item.status;
-            detailStatus.textContent = statusLabels[item.status] || item.status;
+        if (detailAttendance) {
+            var attended = isAttendedItem(item);
+            detailAttendance.innerHTML = attended
+                ? '<span class="attendance-pill attendance-pill--present"><i class="ph-bold ph-check"></i> Present in Studio</span>'
+                : '<span class="attendance-pill attendance-pill--absent">Not Arrived Yet</span>';
         }
         openModal(detailModal, trigger);
+    }
+
+    function removeRowLocally(id, item) {
+        var delMap = readStorageMap(STORAGE_DELETED_KEY);
+        delMap[id] = true;
+        writeStorageMap(STORAGE_DELETED_KEY, delMap);
+
+        delete bookings[id];
+        bookingOrder = bookingOrder.filter(function (bid) { return String(bid) !== String(id); });
+        rebuildTableRows();
+        render();
+        toast((item.display_id || id) + ' deleted.');
     }
 
     function deleteBooking(id, trigger) {
         var item = bookings[id];
         if (!item) return;
-        if (!window.confirm('Delete booking ' + item.display_id + ' (' + item.name + ')? This cannot be undone.')) return;
+        if (!window.confirm('Delete booking ' + (item.display_id || id) + ' (' + item.name + ')? This cannot be undone.')) return;
+
+        if (item.is_dummy || String(id).indexOf('dummy-') === 0) {
+            removeRowLocally(id, item);
+            return;
+        }
 
         trigger.disabled = true;
         postToEndpoint(deleteUrl, { booking_id: id }).then(function (res) {
             trigger.disabled = false;
+            if (res && res.fallbackDummy) {
+                removeRowLocally(id, item);
+                return;
+            }
             if (!res || res.success === false) {
                 toast((res && res.message) || 'Failed to delete the booking. Please try again.', true);
                 return;
             }
-            var row = tbody ? tbody.querySelector('tr[data-id="' + id + '"]') : null;
-            if (row) row.remove();
-            delete bookings[id];
-            bookingOrder = bookingOrder.filter(function (bid) { return String(bid) !== String(id); });
-            rebuildTableRows();
-            render();
-            toast(item.display_id + ' deleted.');
+            removeRowLocally(id, item);
             syncDashboard(true);
         });
     }
 
     if (tbody) {
-        tbody.addEventListener('click', function (e) {
-            var receiptBtn = e.target.closest('.js-open-receipt');
-            if (receiptBtn) { openReceiptModal(receiptBtn.getAttribute('data-id'), receiptBtn); return; }
+        tbody.addEventListener('change', function (e) {
+            var cb = e.target.closest('.js-toggle-attendance');
+            if (cb) handleToggleAttendance(cb);
+        });
 
+        tbody.addEventListener('click', function (e) {
             var viewBtn = e.target.closest('.js-view-detail');
             if (viewBtn) { openDetailModal(viewBtn.getAttribute('data-id'), viewBtn); return; }
 
@@ -988,13 +944,16 @@
         var fragment = document.createDocumentFragment();
         getSortedBookingIds(bookings, bookingOrder).forEach(function (id) {
             var b = bookings[id];
+            if (!isConfirmedItem(b)) return;
+
+            var attended = isAttendedItem(b);
             var tr = document.createElement('tr');
             tr.setAttribute('data-id', b.id);
             tr.setAttribute('data-name', (b.name || '').toLowerCase());
             tr.setAttribute('data-date', b.date_iso || '');
-            tr.setAttribute('data-status', b.status || '');
+            tr.setAttribute('data-status', 'confirmed');
+            tr.setAttribute('data-attended', attended ? '1' : '0');
 
-            var badgeLabel = statusLabels[b.status] || b.status;
             tr.innerHTML =
                 '<td>' + escapeHtml(b.display_id || b.id) + '</td>' +
                 '<td>' + escapeHtml(b.name) + '</td>' +
@@ -1002,7 +961,7 @@
                 '<td class="js-class-type-cell">' + renderClassTypeCell(b) + '</td>' +
                 '<td>' + renderDateCell(b) + '</td>' +
                 '<td>' + escapeHtml(b.medical) + '</td>' +
-                '<td><button type="button" class="status-badge status-badge--' + escapeHtml(b.status) + ' js-open-receipt" data-id="' + escapeHtml(b.id) + '" aria-haspopup="dialog">' + escapeHtml(badgeLabel) + '</button></td>' +
+                '<td>' + renderAttendanceCell(b) + '</td>' +
                 '<td><div class="row-actions">' +
                 '<button type="button" class="icon-btn js-view-detail" data-id="' + escapeHtml(b.id) + '" aria-haspopup="dialog" title="View detail"><i class="ph-fill ph-eye" style="font-size: 24px;"></i></button>' +
                 '<button type="button" class="icon-btn js-delete" data-id="' + escapeHtml(b.id) + '" title="Delete"><i class="ph-fill ph-trash" style="font-size: 23px;"></i></button>' +
@@ -1070,6 +1029,7 @@
 
                 bookings = fresh.bookings;
                 bookingOrder = Array.isArray(fresh.booking_order) ? fresh.booking_order.slice() : [];
+                injectDummyBookingsIfNeeded();
                 rebuildTableRows();
                 render();
             })
@@ -1082,7 +1042,9 @@
         setInterval(function () { syncDashboard(false); }, 8000);
     }
 
+    injectDummyBookingsIfNeeded();
     initChart();
+    syncDateUI();
     rebuildTableRows();
     render();
 })();

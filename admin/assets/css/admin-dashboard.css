@@ -1024,3 +1024,138 @@ body.dash-modal-open { overflow: hidden; }
     line-height: 1.2;
     color: #4a635b;
 }
+
+.schedule-header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+    margin-top: 52px;
+}
+
+.schedule-subtitle {
+    margin-top: 4px !important;
+    font-size: clamp(13px, 1.35vw, 15px);
+    font-weight: 500;
+    color: var(--dash-muted);
+}
+
+.attendance-counter {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 16px;
+    font-family: var(--font-montserrat);
+    font-size: clamp(13px, 1.35vw, 14.5px);
+    font-weight: 500;
+    color: var(--badge-check-ink);
+    background: var(--badge-check-bg);
+    border-radius: 12px;
+    box-shadow: 0 2px 8px rgba(43, 80, 76, 0.08);
+}
+
+.attendance-counter i {
+    font-size: 18px;
+    color: var(--badge-check-ink);
+}
+
+.attendance-counter strong {
+    font-weight: 700;
+}
+
+.attendance-check {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 112px;
+    height: 36px;
+    padding: 0 12px 0 8px;
+    font-family: var(--font-montserrat);
+    font-size: clamp(12px, 1.15vw, 13.5px);
+    font-weight: 600;
+    color: var(--dash-muted);
+    background: var(--dash-bg);
+    border: 1.5px solid var(--dash-border);
+    border-radius: 10px;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color var(--dash-transition), border-color var(--dash-transition), color var(--dash-transition), transform var(--dash-transition);
+}
+
+.attendance-check:hover {
+    border-color: var(--dash-sage);
+    background: #eceae3;
+    transform: translateY(-1px);
+}
+
+.attendance-check:focus-within {
+    box-shadow: 0 0 0 3px rgba(163, 178, 161, 0.55);
+}
+
+.attendance-check__input {
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+    pointer-events: none;
+}
+
+.attendance-check__box {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    background: var(--dash-card);
+    border: 1.5px solid #bcbcbc;
+    color: transparent;
+    font-size: 13px;
+    transition: all var(--dash-transition);
+}
+
+.attendance-check.is-checked {
+    color: var(--badge-check-ink);
+    background: var(--badge-check-bg);
+    border-color: #9bb8af;
+}
+
+.attendance-check.is-checked .attendance-check__box {
+    background: var(--badge-check-ink);
+    border-color: var(--badge-check-ink);
+    color: var(--dash-card);
+}
+
+.attendance-check.is-saving {
+    opacity: 0.65;
+    cursor: wait;
+}
+
+.attendance-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    border-radius: 999px;
+}
+
+.attendance-pill--present {
+    background: var(--badge-check-bg);
+    color: var(--badge-check-ink);
+}
+
+.attendance-pill--absent {
+    background: var(--dash-bg);
+    color: var(--dash-muted);
+}
+
+@media (max-width: 560px) {
+    .schedule-header {
+        margin-top: 40px;
+        align-items: flex-start;
+    }
+}
