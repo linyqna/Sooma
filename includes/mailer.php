@@ -1,86 +1,5 @@
 <?php
 
-use PHPMailer\PHPMailer\PHPMailer;
-use PHPMailer\PHPMailer\Exception;
-
-$possibleAutoloads = [
-    dirname(__DIR__) . '/vendor/autoload.php',
-    dirname(__DIR__) . '/login-regist/vendor/autoload.php',
-];
-
-foreach ($possibleAutoloads as $autoloadPath) {
-    if (is_file($autoloadPath)) {
-        require_once $autoloadPath;
-        break;
-    }
-}
-
-function sw_crop_logo_png(string $filePath): string
-{
-    if (!function_exists('imagecreatefrompng') || !is_file($filePath)) {
-        return '';
-    }
-
-    $src = @imagecreatefrompng($filePath);
-    if ($src === false) {
-        return '';
-    }
-
-    $width  = imagesx($src);
-    $height = imagesy($src);
-
-    $minX = $width;
-    $minY = $height;
-    $maxX = -1;
-    $maxY = -1;
-
-    for ($y = 0; $y < $height; $y++) {
-        for ($x = 0; $x < $width; $x++) {
-            $rgba  = imagecolorat($src, $x, $y);
-            $alpha = ($rgba & 0x7F000000) >> 24;
-            $r     = ($rgba >> 16) & 0xFF;
-            $g     = ($rgba >> 8) & 0xFF;
-            $b     = $rgba & 0xFF;
-
-            $isVisibleInk = ($alpha < 110) && ($r < 235 || $g < 235 || $b < 235);
-            if ($isVisibleInk) {
-                if ($x < $minX) $minX = $x;
-                if ($x > $maxX) $maxX = $x;
-                if ($y < $minY) $minY = $y;
-                if ($y > $maxY) $maxY = $y;
-            }
-        }
-    }
-
-    if ($maxX < $minX || $maxY < $minY) {
-        imagedestroy($src);
-        return '';
-    }
-
-    $pad   = 2;
-    $cropX = max(0, $minX - $pad);
-    $cropY = max(0, $minY - $pad);
-    $cropW = min($width - $cropX, ($maxX - $minX + 1) + ($pad * 2));
-    $cropH = min($height - $cropY, ($maxY - $minY + 1) + ($pad * 2));
-
-    $dest = imagecreatetruecolor($cropW, $cropH);
-    imagealphablending($dest, false);
-    imagesavealpha($dest, true);
-    $transparent = imagecolorallocatealpha($dest, 0, 0, 0, 127);
-    imagefilledrectangle($dest, 0, 0, $cropW, $cropH, $transparent);
-
-    imagecopy($dest, $src, 0, 0, $cropX, $cropY, $cropW, $cropH);
-
-    ob_start();
-    imagepng($dest);
-    $pngData = (string) ob_get_clean();
-
-    imagedestroy($dest);
-    imagedestroy($src);
-
-    return $pngData;
-}
-
 function sw_send_reset_email(
     string $recipientEmail,
     string $recipientName,
@@ -88,7 +7,7 @@ function sw_send_reset_email(
     string &$errorDetail = ''
 ): bool {
     $envPath = dirname(__DIR__) . '/login-regist/.env';
-    if (!isset($_ENV['SMTP_USER']) && is_file($envPath)) {
+    if (!isset($_ENV['BREVO_API_KEY']) && is_file($envPath)) {
         foreach (file($envPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {
             $line = trim($line);
             if ($line === '' || str_starts_with($line, '#') || !str_contains($line, '=')) {
@@ -99,44 +18,50 @@ function sw_send_reset_email(
         }
     }
 
-    if (!class_exists(PHPMailer::class)) {
-        $errorDetail = 'PHPMailer tidak ditemukan. Jalankan "composer require phpmailer/phpmailer" di folder Sooma.';
+    $apiKey = trim($_ENV['BREVO_API_KEY'] ?? getenv('BREVO_API_KEY') ?: '');
+    if ($apiKey === '') {
+        $errorDetail = 'BREVO_API_KEY belum terbaca. Pastikan sudah diisi di Environment Render.';
         error_log('MAILER ERROR: ' . $errorDetail);
         return false;
     }
 
-    $smtpUser  = trim($_ENV['SMTP_USER'] ?? getenv('SMTP_USER') ?: '');
-    $smtpPass  = str_replace(' ', '', trim($_ENV['SMTP_PASS'] ?? getenv('SMTP_PASS') ?: ''));
-    $fromEmail = trim($_ENV['SMTP_FROM_EMAIL'] ?? getenv('SMTP_FROM_EMAIL') ?: '');
+    $fromEmail = trim(
+        $_ENV['BREVO_SENDER_EMAIL']
+        ?? getenv('BREVO_SENDER_EMAIL')
+        ?: ($_ENV['SMTP_FROM_EMAIL'] ?? getenv('SMTP_FROM_EMAIL') ?: ($_ENV['SMTP_USER'] ?? getenv('SMTP_USER') ?: ''))
+    );
+
     if (!filter_var($fromEmail, FILTER_VALIDATE_EMAIL)) {
-        $fromEmail = $smtpUser;
-    }
-    $fromName  = trim($_ENV['SMTP_FROM_NAME'] ?? getenv('SMTP_FROM_NAME') ?: 'Sooma Wellness');
-
-    if ($smtpUser === '' || $smtpPass === '') {
-        $errorDetail = 'SMTP_USER atau SMTP_PASS belum terbaca. Pastikan sudah diisi di login-regist/.env.';
+        $errorDetail = 'Email pengirim belum diatur. Tambahkan BREVO_SENDER_EMAIL di Environment Render (isi dengan email yang berstatus Verified di Brevo).';
         error_log('MAILER ERROR: ' . $errorDetail);
         return false;
     }
 
-    $possibleLogos = [
-        dirname(__DIR__) . '/assets/images/sooma-logo-black.png',
-        dirname(__DIR__) . '/assets/img/sooma-logo-black.png',
-        dirname(__DIR__) . '/assets/sooma-logo-black.png',
+    $fromName = trim(
+        $_ENV['BREVO_SENDER_NAME']
+        ?? getenv('BREVO_SENDER_NAME')
+        ?: ($_ENV['SMTP_FROM_NAME'] ?? getenv('SMTP_FROM_NAME') ?: 'Sooma Wellness')
+    );
+
+    $appUrl = rtrim(trim($_ENV['APP_URL'] ?? getenv('APP_URL') ?: ''), '/');
+    $logoRelativePaths = [
+        'assets/images/sooma-logo-black.png',
+        'assets/img/sooma-logo-black.png',
+        'assets/sooma-logo-black.png',
     ];
-    $logoPath = '';
-    foreach ($possibleLogos as $candidate) {
-        if (is_file($candidate)) {
-            $logoPath = $candidate;
-            break;
+
+    $publicLogoUrl = '';
+    if ($appUrl !== '' && !str_contains($appUrl, 'localhost') && !str_contains($appUrl, '127.0.0.1')) {
+        foreach ($logoRelativePaths as $relPath) {
+            if (is_file(dirname(__DIR__) . '/' . $relPath)) {
+                $publicLogoUrl = $appUrl . '/' . $relPath;
+                break;
+            }
         }
     }
 
-    $croppedLogoData = $logoPath !== '' ? sw_crop_logo_png($logoPath) : '';
-    $hasLogo         = ($croppedLogoData !== '' || $logoPath !== '');
-
-    $logoMarkup = $hasLogo
-        ? '<img src="cid:sooma_logo" alt="Sooma Wellness" width="150" style="display:block;width:150px;height:auto;border:0;margin:0;padding:0;">'
+    $logoMarkup = $publicLogoUrl !== ''
+        ? '<img src="' . htmlspecialchars($publicLogoUrl, ENT_QUOTES, 'UTF-8') . '" alt="Sooma Wellness" width="150" style="display:block;width:150px;height:auto;border:0;margin:0;padding:0;">'
         : '<div style="font-family:Georgia,\'Times New Roman\',serif;font-size:32px;font-weight:700;color:#1b1715;letter-spacing:-1px;line-height:1;">Sooma<span style="display:block;font-family:Arial,sans-serif;font-size:9px;letter-spacing:3.5px;font-weight:400;margin-top:4px;color:#2e2622;">WELLNESS</span></div>';
 
     $subject  = 'Reset Your Sooma Wellness Password';
@@ -210,48 +135,51 @@ HTML;
         . "{$resetLink}\n\n"
         . "If you did not request this, please ignore this email.";
 
-    $mail = new PHPMailer(true);
-
-    try {
-        $mail->isSMTP();
-        $mail->Host       = $_ENV['SMTP_HOST'] ?? getenv('SMTP_HOST') ?: 'smtp.gmail.com';
-        $mail->SMTPAuth   = true;
-        $mail->Username   = $smtpUser;
-        $mail->Password   = $smtpPass;
-        $mail->Port       = (int) ($_ENV['SMTP_PORT'] ?? getenv('SMTP_PORT') ?: 587);
-
-        $secure = strtolower($_ENV['SMTP_SECURE'] ?? getenv('SMTP_SECURE') ?: 'tls');
-        $mail->SMTPSecure = ($secure === 'ssl')
-            ? PHPMailer::ENCRYPTION_SMTPS
-            : PHPMailer::ENCRYPTION_STARTTLS;
-
-        $mail->SMTPOptions = [
-            'ssl' => [
-                'verify_peer'       => false,
-                'verify_peer_name'  => false,
-                'allow_self_signed' => true,
+    $payload = [
+        'sender' => [
+            'name'  => $fromName,
+            'email' => $fromEmail,
+        ],
+        'to' => [
+            [
+                'email' => $recipientEmail,
+                'name'  => $recipientName !== '' ? $recipientName : $recipientEmail,
             ],
-        ];
+        ],
+        'subject'     => $subject,
+        'htmlContent' => $htmlBody,
+        'textContent' => $textBody,
+    ];
 
-        $mail->CharSet = 'UTF-8';
-        $mail->setFrom($fromEmail, $fromName);
-        $mail->addAddress($recipientEmail, $recipientName);
+    $ch = curl_init('https://api.brevo.com/v3/smtp/email');
+    curl_setopt_array($ch, [
+        CURLOPT_HTTPHEADER => [
+            'accept: application/json',
+            'api-key: ' . $apiKey,
+            'content-type: application/json',
+        ],
+        CURLOPT_POST           => true,
+        CURLOPT_POSTFIELDS     => json_encode($payload),
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT        => 15,
+    ]);
 
-        if ($croppedLogoData !== '') {
-            $mail->addStringEmbeddedImage($croppedLogoData, 'sooma_logo', 'sooma-logo-black.png', 'base64', 'image/png');
-        } elseif ($logoPath !== '') {
-            $mail->addEmbeddedImage($logoPath, 'sooma_logo', 'sooma-logo-black.png');
-        }
+    $response = curl_exec($ch);
+    $curlErr  = curl_error($ch);
+    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
 
-        $mail->isHTML(true);
-        $mail->Subject = $subject;
-        $mail->Body    = $htmlBody;
-        $mail->AltBody = $textBody;
-
-        return $mail->send();
-    } catch (Exception $e) {
-        $errorDetail = $mail->ErrorInfo ?: $e->getMessage();
+    if ($response === false) {
+        $errorDetail = 'cURL Error: ' . $curlErr;
         error_log('MAILER ERROR: ' . $errorDetail);
         return false;
     }
+
+    if ($httpCode < 200 || $httpCode >= 300) {
+        $errorDetail = "Brevo API Error ({$httpCode}): " . $response;
+        error_log('MAILER ERROR: ' . $errorDetail);
+        return false;
+    }
+
+    return true;
 }
