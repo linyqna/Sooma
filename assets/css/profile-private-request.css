@@ -1,15 +1,46 @@
 @import url('./profile-transaction.css');
 
+.menu-card {
+    align-self: start;
+    height: auto;
+    min-height: 600px;
+    padding: 45px 28px;
+}
+
+.menu-card__title {
+    font-size: 30px;
+    font-weight: 700;
+    color: var(--color-text, #3e322b);
+    text-align: center;
+}
+
 .menu-list {
-    padding-left: 96px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    margin-top: 36px;
+    padding-left: 36px;
+}
+
+.menu-list__item a {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 8px 10px;
+    font-size: 21px;
+    border-radius: 12px;
 }
 
 .menu-list__icon {
-    justify-content: center;
+    display: grid;
+    place-items: center;
+    flex: 0 0 32px;
+    width: 32px;
+    height: 32px;
 }
 
 .menu-list__icon i {
-    font-size: 25px;
+    font-size: 28px;
     line-height: 1;
 }
 
@@ -17,23 +48,25 @@
     white-space: nowrap;
 }
 
+.txn-tabs,
+.pkg-tabs {
+    margin: 40px 0 32px 24px;
+    gap: 36px;
+}
+
+.txn-empty,
+.pkg-empty {
+    padding: 140px 16px;
+    font-family: 'Montserrat', sans-serif;
+    font-size: 16px;
+    font-weight: 500;
+    color: #71717a;
+    text-align: center;
+}
+
 .info-row__text span {
     overflow-wrap: break-word;
     word-break: break-word;
-}
-
-@media (max-width: 1120px) {
-    .menu-list {
-        padding-left: 40px;
-    }
-}
-
-.menu-card {
-    height: auto;
-}
-
-.menu-list__label {
-    white-space: nowrap;
 }
 
 .txn-field--date {
@@ -61,4 +94,65 @@
     align-items: center;
     justify-content: center;
     padding: 10px 22px;
+}
+
+@media (max-width: 1080px) {
+    .menu-list {
+        padding-left: 12px;
+    }
+}
+
+@media (max-width: 900px) {
+    .menu-card {
+        min-height: 0;
+        padding: 28px 20px;
+    }
+
+    .menu-card__title {
+        font-size: 26px;
+        text-align: left;
+    }
+
+    .menu-list {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px 16px;
+        margin-top: 20px;
+        padding-left: 0;
+    }
+
+    .menu-list__item a {
+        font-size: 18px;
+    }
+
+    .txn-tabs,
+    .pkg-tabs {
+        margin: 0 0 20px;
+        gap: 20px;
+    }
+
+    .txn-empty,
+    .pkg-empty {
+        padding: 64px 16px;
+    }
+}
+
+@media (max-width: 600px) {
+    .menu-card {
+        padding: 24px 18px;
+        border-radius: 22px;
+    }
+
+    .menu-card__title {
+        font-size: 22px;
+    }
+
+    .menu-list {
+        grid-template-columns: 1fr;
+        gap: 6px;
+    }
+
+    .menu-list__item a {
+        font-size: 17px;
+    }
 }
