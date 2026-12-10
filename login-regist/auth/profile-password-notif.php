@@ -169,7 +169,7 @@ function sw_send_password_changed_email(
 
     $rootUrl    = sw_build_project_root_url();
     $profileUrl = $rootUrl . '/customer/profile.php';
-    $forgotUrl  = $rootUrl . '/login-regist/index.php?page=forgot_password';
+    $forgotUrl  = $rootUrl . '/login-regist/entry.php?page=forgot_password';
 
     $displayName    = $recipientName !== '' ? $recipientName : 'Member';
     $subject        = 'Your Sooma Wellness Password Has Been Changed';

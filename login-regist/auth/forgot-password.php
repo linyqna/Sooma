@@ -35,7 +35,7 @@ try {
 
     if (!$user) {
         $statusParam = $isResend ? '&resent=1' : '';
-        header('Location: ../index.php?page=reset_link_sent' . $statusParam);
+        header('Location: ../entry.php?page=reset_link_sent' . $statusParam);
         exit;
     }
 

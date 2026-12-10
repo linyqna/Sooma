@@ -4,7 +4,7 @@ require_once dirname(__DIR__) . '/connection.php';
 require_once __DIR__ . '/remember-me.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    header('Location: ../index.php?page=register');
+    header('Location: ../entry.php?page=register');
     exit;
 }
 
@@ -60,7 +60,6 @@ $rawPhone        = trim($_POST['phone'] ?? '');
 $password        = $_POST['password'] ?? '';
 $passwordConfirm = $_POST['password_confirm'] ?? '';
 $terms           = $_POST['terms'] ?? '';
-$remember        = !empty($_POST['remember']);
 
 $errors = [];
 
@@ -135,7 +134,7 @@ if (empty($errors['email']) || empty($errors['phone'])) {
         }
     } catch (PDOException $e) {
         error_log('REGISTER CHECK ERROR: ' . $e->getMessage());
-        header('Location: ../index.php?page=register&error=server');
+        header('Location: ../entry.php?page=register&error=server');
         exit;
     }
 }
@@ -147,7 +146,7 @@ if (!empty($errors)) {
         'email'     => $email,
         'phone'     => $rawPhone,
     ];
-    header('Location: ../index.php?page=register&error=validation');
+    header('Location: ../entry.php?page=register&error=validation');
     exit;
 }
 
@@ -201,34 +200,7 @@ try {
 
     unset($_SESSION['register_errors'], $_SESSION['register_old']);
 
-    if ($remember) {
-        session_regenerate_id(true);
-
-        $_SESSION['user_id'] = $userId;
-        $_SESSION['name']    = $name;
-        $_SESSION['email']   = $email;
-        $_SESSION['phone']   = $normalizedPhone;
-        $_SESSION['role']    = 'customer';
-
-        $_SESSION['user'] = [
-            'id'               => $userId,
-            'user_id'          => $userId,
-            'full_name'        => $name,
-            'name'             => $name,
-            'email'            => $email,
-            'phone'            => $normalizedPhone,
-            'phone_number'     => $normalizedPhone,
-            'role'             => 'customer',
-            'avatar_url'       => null,
-            'instructor_photo' => null,
-        ];
-
-        sw_set_remember_me($pdo, (int) $userId);
-        header('Location: ../../customer/homepage.php');
-        exit;
-    }
-
-    header('Location: ../index.php?page=login&success=registered');
+    header('Location: ../entry.php?page=login&success=registered');
     exit;
 } catch (PDOException $e) {
     if ($pdo->inTransaction()) {
@@ -248,7 +220,7 @@ try {
         } else {
             $_SESSION['register_errors'] = ['email' => 'This email is already registered.'];
         }
-        header('Location: ../index.php?page=register&error=validation');
+        header('Location: ../entry.php?page=register&error=validation');
         exit;
     }
 } catch (Throwable $e) {
@@ -257,6 +229,6 @@ try {
     }
 
     error_log('REGISTER ERROR: ' . $e->getMessage());
-    header('Location: ../index.php?page=register&error=server');
+    header('Location: ../entry.php?page=register&error=server');
     exit;
 }

@@ -216,11 +216,9 @@ $isAuthPage = (strpos($_SERVER['REQUEST_URI'], 'login') !== false || strpos($_SE
             <?php endif; ?>
 
             <div class="site-header__actions">
-                <?php if ($headerType === 'admin' || $headerType === 'instructor' || $headerType === 'customer'): ?>
-                    <a href="../login-regist/auth/logout.php" class="site-header__logout">Logout</a>
-                <?php endif; ?>
-
                 <?php if (!empty($userSession)): ?>
+                    <a href="../login-regist/auth/logout.php" class="site-header__logout">Logout</a>
+
                     <a class="site-header__avatar" href="<?= header_e($navbar_profile_href ?? $defaultProfileHref) ?>" aria-label="My profile">
                         <?php if ($rawAvatar !== ''): ?>
                             <img src="<?= header_e($rawAvatar) ?>" alt="<?= header_e($userSession['name'] ?? 'Profile') ?>">
@@ -229,6 +227,7 @@ $isAuthPage = (strpos($_SERVER['REQUEST_URI'], 'login') !== false || strpos($_SE
                         <?php endif; ?>
                     </a>
                 <?php else: ?>
+                    <a class="site-header__signup-btn" href="../login-regist/auth/register.php">Sign Up</a>
                     <a class="site-header__login-btn" href="../login-regist/auth/login.php">Sign In</a>
                 <?php endif; ?>
 
@@ -242,10 +241,10 @@ $isAuthPage = (strpos($_SERVER['REQUEST_URI'], 'login') !== false || strpos($_SE
 
         <?php if (!empty($userSession)): ?>
             <script>
-                (function () {
+                (function() {
                     function updateNavbarAvatar(src) {
                         if (!src) return;
-                        document.querySelectorAll('.site-header__avatar').forEach(function (link) {
+                        document.querySelectorAll('.site-header__avatar').forEach(function(link) {
                             var img = link.querySelector('img');
                             if (img) {
                                 img.src = src;
@@ -265,12 +264,12 @@ $isAuthPage = (strpos($_SERVER['REQUEST_URI'], 'login') !== false || strpos($_SE
 
                     if ('BroadcastChannel' in window) {
                         var ch = new BroadcastChannel('sooma_avatar_sync');
-                        ch.addEventListener('message', function (e) {
+                        ch.addEventListener('message', function(e) {
                             if (e.data && e.data.avatar_url) updateNavbarAvatar(e.data.avatar_url);
                         });
                     }
 
-                    window.addEventListener('storage', function (e) {
+                    window.addEventListener('storage', function(e) {
                         if (e.key === 'sooma_avatar_sync' && e.newValue) {
                             try {
                                 var payload = JSON.parse(e.newValue);

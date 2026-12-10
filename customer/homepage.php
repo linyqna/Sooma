@@ -1,14 +1,6 @@
 <?php
-session_start();
-
-if (!isset($_SESSION['user_id'])) {
-    header('Location: ../index.php?page=login');
-    exit;
-}
-
-if (($_SESSION['role'] ?? '') !== 'customer') {
-    header('Location: ../index.php?page=login&error=unauthorized');
-    exit;
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
 }
 
 $pageTitle = 'Sooma Wellness';
@@ -336,6 +328,7 @@ require_once '../includes/header.php';
     </div>
 </div>
 
+<?php require_once '../includes/login-required-modal.php'; ?>
 <?php require_once '../includes/footer.php'; ?>
 
 <script src="../assets/js/homepage.js"></script>
