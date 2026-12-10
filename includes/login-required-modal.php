@@ -104,22 +104,24 @@ $isCustomerAuth = !empty($_SESSION['user_id']) || !empty($_SESSION['id']) || !em
   }
 </style>
 
+
 <div class="sw-auth-modal-overlay" id="swLoginRequiredModal" aria-hidden="true">
   <div class="sw-auth-modal" role="dialog" aria-modal="true" aria-labelledby="swAuthModalTitle">
-    <button type="button" class="sw-auth-modal__close" id="swAuthModalClose" aria-label="Tutup">&times;</button>
+    <button type="button" class="sw-auth-modal__close" id="swAuthModalClose" aria-label="Close">&times;</button>
     <p class="sw-auth-modal__eyebrow">Member Access</p>
-    <h3 class="sw-auth-modal__title" id="swAuthModalTitle">Login Diperlukan</h3>
+    <h3 class="sw-auth-modal__title" id="swAuthModalTitle">Login Required</h3>
     <p class="sw-auth-modal__desc">
-      Silakan login ke akun Sooma Wellness terlebih dahulu untuk melanjutkan proses booking atau pembelian paket.
+      Please create or log in to your Sooma Wellness account before proceeding with your booking or package purchase.
     </p>
     <div class="sw-auth-modal__actions">
       <button type="button" class="sw-auth-modal__btn sw-auth-modal__btn--ghost" id="swAuthModalCancel">Later</button>
       <a href="../login-regist/entry.php?page=login" class="sw-auth-modal__btn sw-auth-modal__btn--primary" id="swAuthModalLoginLink">
-        Ke Halaman Login
+        Get Started
       </a>
     </div>
   </div>
 </div>
+
 
 <script>
 (function () {
