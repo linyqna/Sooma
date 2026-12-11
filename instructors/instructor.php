@@ -80,11 +80,11 @@ if (isset($pdo) && $pdo instanceof PDO) {
 
         if ($instructorId > 0) {
             $stmtAttendees = $pdo->prepare("
-                SELECT ba.attendee_name, ba.medical_notes, ba.not_pregnant
+                SELECT ba.attendee_name, ba.medical_notes, ba.not_pregnant, b.is_rescheduled
                   FROM sooma_wellness.booking_attendees ba
                   JOIN sooma_wellness.bookings b ON b.booking_id = ba.booking_id
-                 WHERE b.schedule_id = :schedule_id
-                   AND LOWER(COALESCE(b.booking_status, '')) NOT IN ('cancelled', 'expired', 'rejected')
+                 WHERE COALESCE(b.reschedule_schedule_id, b.schedule_id) = :schedule_id
+                   AND LOWER(COALESCE(b.booking_status, '')) = 'confirmed'
                  ORDER BY ba.attendee_id ASC
             ");
 
@@ -97,9 +97,15 @@ if (isset($pdo) && $pdo instanceof PDO) {
                     if (isset($r['not_pregnant']) && ($r['not_pregnant'] === false || $r['not_pregnant'] === 'f' || $r['not_pregnant'] === 0 || $r['not_pregnant'] === '0')) {
                         $note = $note !== '' ? ($note . ' (Pregnant)') : 'Pregnant';
                     }
+                    $rescheduledFlag = $r['is_rescheduled'] ?? false;
+                    $isRescheduled = is_bool($rescheduledFlag)
+                        ? $rescheduledFlag
+                        : in_array(strtolower(trim((string) $rescheduledFlag)), ['1', 't', 'true', 'y', 'yes', 'on'], true);
+
                     $list[] = [
                         'name'         => (string) $r['attendee_name'],
                         'medical_note' => $note !== '' ? $note : '-',
+                        'rescheduled'  => $isRescheduled,
                     ];
                 }
                 return $list;
@@ -165,26 +171,6 @@ if (isset($pdo) && $pdo instanceof PDO) {
             ");
             $stmtUpcoming->execute([':instructor_id' => $instructorId]);
             $upRows = $stmtUpcoming->fetchAll(PDO::FETCH_ASSOC);
-
-            // Fallback: jika belum ada jadwal tanggal >= hari ini, tampilkan semua jadwal milik coach ini
-            if (empty($upRows)) {
-                $stmtAll = $pdo->prepare("
-                    SELECT cs.schedule_id,
-                           mc.class_name,
-                           cs.class_type,
-                           cs.level,
-                           cs.schedule_date,
-                           cs.start_time,
-                           cs.end_time,
-                           cs.member_slot
-                      FROM sooma_wellness.class_schedules cs
-                      JOIN sooma_wellness.master_classes mc ON mc.class_id = cs.class_id
-                     WHERE cs.instructor_id = :instructor_id
-                     ORDER BY cs.schedule_date DESC, cs.start_time ASC
-                ");
-                $stmtAll->execute([':instructor_id' => $instructorId]);
-                $upRows = $stmtAll->fetchAll(PDO::FETCH_ASSOC);
-            }
 
             foreach ($upRows as $row) {
                 $schedId = (int) $row['schedule_id'];

@@ -152,7 +152,15 @@ document.addEventListener("DOMContentLoaded", () => {
   async function submitReschedule(targetItem) {
     if (!targetItem) return;
 
-    const endpoint = ttMode.endpoint || "../assets/api/reschedule.php"
+    if (getDayDiff(parseLocalDate(targetItem.date), getTodayStart()) < 1) {
+      closeRescheduleModal();
+      renderDates();
+      renderSchedules();
+      alert("Rescheduling for this class is closed because same-day scheduling is not available.");
+      return;
+    }
+
+    const endpoint = ttMode.endpoint || "../assets/api/reschedule.php";
     const fd = new FormData();
     fd.append("booking_id", String(ttMode.bookingId));
     fd.append("new_schedule_id", String(targetItem.scheduleId));
@@ -372,11 +380,7 @@ document.addEventListener("DOMContentLoaded", () => {
     return `booking-detail.php?${params.toString()}`;
   }
 
-  function getScheduleBookingState(item, now, todayStart) {
-    const startDateTime = getStartDateTime(item);
-    const msUntilStart = startDateTime.getTime() - now.getTime();
-    const hoursUntilStart = msUntilStart / (1000 * 60 * 60);
-
+  function getScheduleBookingState(item, todayStart) {
     const dayDiff = getDayDiff(parseLocalDate(item.date), todayStart);
 
     if (dayDiff > 3) {
@@ -387,7 +391,7 @@ document.addEventListener("DOMContentLoaded", () => {
       };
     }
 
-    if (hoursUntilStart <= 24) {
+    if (dayDiff < 1) {
       return {
         mode: "unavailable",
       };
@@ -450,7 +454,7 @@ document.addEventListener("DOMContentLoaded", () => {
           Number(item.scheduleId) === currentScheduleId
         );
 
-        const state = getScheduleBookingState(item, now, todayStart);
+        const state = getScheduleBookingState(item, todayStart);
         const card = document.createElement("article");
         card.className =
           "schedule-card" +
@@ -475,7 +479,8 @@ document.addEventListener("DOMContentLoaded", () => {
         } else if (state.mode === "full") {
           actionHtml = `<button class="schedule-action waitlist" type="button" disabled aria-disabled="true">Fully Booked</button>`;
         } else {
-          actionHtml = `<button class="schedule-action book" type="button">Book Now</button>`;
+          const bookBtnLabel = isRescheduleMode ? "Select Schedule" : "Book Now";
+          actionHtml = `<button class="schedule-action book" type="button">${bookBtnLabel}</button>`;
         }
 
         card.innerHTML = `
@@ -503,16 +508,19 @@ document.addEventListener("DOMContentLoaded", () => {
           actionBtn.addEventListener("click", async () => {
             if (actionBtn.disabled) return;
 
-            const currentHoursLeft =
-              (getStartDateTime(item).getTime() - Date.now()) / (1000 * 60 * 60);
-            if (currentHoursLeft <= 24) {
+            const currentDayDiff = getDayDiff(
+              parseLocalDate(item.date),
+              getTodayStart(),
+            );
+
+            if (currentDayDiff < 1) {
               actionBtn.textContent = "Unavailable";
               actionBtn.classList.remove("book");
               actionBtn.classList.add("unavailable");
               actionBtn.disabled = true;
               actionBtn.setAttribute("aria-disabled", "true");
               alert(
-                "Booking for this class is closed because it starts in less than 24 hours.",
+                "Booking for this class is closed because same-day booking is not available.",
               );
               return;
             }

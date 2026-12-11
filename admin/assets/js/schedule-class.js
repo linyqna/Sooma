@@ -15,6 +15,28 @@ document.addEventListener('DOMContentLoaded', () => {
     const classPriceInput = document.getElementById('classPriceInput');
     const formErrorEl = document.getElementById('formError');
     const toastEl = document.getElementById('scheduleToast');
+    const csrfInput = document.getElementById('csrfToken');
+
+    function getCsrfToken() {
+        return csrfInput ? csrfInput.value : '';
+    }
+
+    const ADMIN_LOGIN_URL = '../login-regist/index.php?page=login';
+    let isRedirectingToLogin = false;
+
+    function redirectToAdminLogin() {
+        if (isRedirectingToLogin) return;
+        isRedirectingToLogin = true;
+        showToast('Your admin session has expired. Redirecting to login...');
+        setTimeout(() => {
+            window.location.href = ADMIN_LOGIN_URL;
+        }, 1200);
+    }
+
+    function isAdminSessionError(res, json) {
+        if (res.status === 401) return true;
+        return res.status === 403 && Boolean(json && json.data && json.data.reason === 'admin_required');
+    }
 
     if (!calendarBody || !weekLabel) {
         console.error('Elemen kalender utama tidak ditemukan di DOM.');
@@ -37,8 +59,32 @@ document.addEventListener('DOMContentLoaded', () => {
     let isEditMode = false;
     let isConfirmDelete = false;
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const JAKARTA_TZ = 'Asia/Jakarta';
+    const jakartaDateFormatter = new Intl.DateTimeFormat('en-CA', {
+        timeZone: JAKARTA_TZ,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+    });
+
+    function getJakartaTodayStart() {
+        const parts = jakartaDateFormatter.formatToParts(new Date());
+        const pick = (type) => Number(parts.find((p) => p.type === type).value);
+        return new Date(pick('year'), pick('month') - 1, pick('day'));
+    }
+
+    function getJakartaDayDiff(dateOrIso) {
+        const target = typeof dateOrIso === 'string'
+            ? (() => {
+                const [y, m, d] = dateOrIso.split('-').map(Number);
+                return new Date(y, m - 1, d);
+            })()
+            : new Date(dateOrIso.getFullYear(), dateOrIso.getMonth(), dateOrIso.getDate());
+        const todayStart = getJakartaTodayStart();
+        return Math.round((target.getTime() - todayStart.getTime()) / (1000 * 60 * 60 * 24));
+    }
+
+    const today = getJakartaTodayStart();
 
     function showToast(message) {
         if (!toastEl) {
@@ -147,10 +193,19 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function loadSchedules() {
         try {
-            const res = await fetch('booking-schedule.php');
+            const res = await fetch('booking-schedule.php', {
+                credentials: 'same-origin',
+                headers: { 'Accept': 'application/json' }
+            });
             const json = await res.json();
+            if (res.status === 401 || res.status === 403) {
+                redirectToAdminLogin();
+                return;
+            }
             if (json.success && Array.isArray(json.data)) {
                 schedules = json.data;
+            } else {
+                showToast(json.message || 'Failed to load schedules.');
             }
         } catch (err) {
             console.error('Failed to load schedules:', err);
@@ -162,8 +217,7 @@ document.addEventListener('DOMContentLoaded', () => {
         renderTimeLabels();
 
         const nowWib = new Date();
-        const todayMidnight = new Date(nowWib);
-        todayMidnight.setHours(0, 0, 0, 0);
+        const todayMidnight = getJakartaTodayStart();
 
         const weekDates = getWeekDates(currentDate);
         const weekDateStrings = weekDates.map(formatDateForStorage);
@@ -194,18 +248,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const gridCellsHtml = hours.map(hour =>
             weekDates.map(date => {
                 const dateStr = formatDateForStorage(date);
-                const [cellH, cellM] = hour.split(':').map(Number);
-                const cellStart = new Date(
-                    date.getFullYear(),
-                    date.getMonth(),
-                    date.getDate(),
-                    cellH,
-                    cellM || 0,
-                    0
-                );
-                const hoursDiff = (cellStart.getTime() - nowWib.getTime()) / (1000 * 60 * 60);
-                // Tandai is-past jika sudah lewat atau kurang dari 24 jam ke depan
-                const isUnavailableSlot = hoursDiff <= 24;
+                const isUnavailableSlot = getJakartaDayDiff(date) < 1;
 
                 return `
                     <div
@@ -222,7 +265,30 @@ document.addEventListener('DOMContentLoaded', () => {
             }).join('')
         ).join('');
 
-        const maxGridEndHour = endHour + 1; // 20:00 (batas bawah baris 19:00)
+        weekLabel.textContent =
+            `${weekDates[0].toLocaleDateString('en-GB', {
+                day: 'numeric',
+                month: 'short',
+                year: 'numeric'
+            })} - ${weekDates[6].toLocaleDateString('en-GB', {
+                day: 'numeric',
+                month: 'short',
+                year: 'numeric'
+            })}`;
+
+        if (calendarDays) {
+            calendarDays.innerHTML = weekDates.map(date => {
+                const isToday = date.getTime() === todayMidnight.getTime();
+                const formattedDay = date.toLocaleDateString('en-GB', {
+                    weekday: 'long',
+                    day: 'numeric'
+                });
+
+                return `<div class="calendar-day-header ${isToday ? 'is-today' : ''}">${formattedDay}</div>`;
+            }).join('');
+        }
+
+        const maxGridEndHour = endHour + 1; 
 
         const eventsHtml = schedules
             .filter(item => weekDateStrings.includes(item.date))
@@ -300,10 +366,8 @@ document.addEventListener('DOMContentLoaded', () => {
     function openEditModal(scheduleItem) {
         if (!modal || !scheduleForm || !scheduleItem) return;
 
-        const nowWib = new Date();
-        const startDt = parseScheduleDateTime(scheduleItem.date, scheduleItem.startTime);
-        if (startDt <= nowWib) {
-            showToast('Past or ongoing schedules cannot be edited.');
+        if (getJakartaDayDiff(scheduleItem.date) < 1) {
+            showToast('Today\'s or past schedules cannot be edited.');
             return;
         }
 
@@ -380,12 +444,20 @@ document.addEventListener('DOMContentLoaded', () => {
             const formData = new FormData();
             formData.append('action', 'delete');
             formData.append('scheduleId', scheduleId);
+            formData.append('csrf_token', getCsrfToken());
 
             const res = await fetch('booking-schedule.php', {
                 method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'X-CSRF-Token': getCsrfToken() },
                 body: formData
             });
             const json = await res.json();
+
+            if (isAdminSessionError(res, json)) {
+                redirectToAdminLogin();
+                return;
+            }
 
             if (!json.success) {
                 if (formErrorEl) {
@@ -421,7 +493,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!cell) return;
 
         if (cell.dataset.unavailable === '1') {
-            showToast('Schedules must be added at least 24 hours before class start time.');
+            showToast('Schedules can only be added starting tomorrow (H+1). Same-day scheduling is closed.');
             return;
         }
 
@@ -435,7 +507,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         event.preventDefault();
         if (cell.dataset.unavailable === '1') {
-            showToast('Schedules must be added at least 24 hours before class start time.');
+            showToast('Schedules can only be added starting tomorrow (H+1). Same-day scheduling is closed.');
             return;
         }
 
@@ -470,13 +542,21 @@ document.addEventListener('DOMContentLoaded', () => {
             const formData = new FormData(scheduleForm);
             formData.set('scheduleDate', selectedDate);
             formData.set('action', formData.get('scheduleId') ? 'update' : 'create');
+            formData.set('csrf_token', getCsrfToken());
 
             try {
                 const res = await fetch('booking-schedule.php', {
                     method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'X-CSRF-Token': getCsrfToken() },
                     body: formData
                 });
                 const json = await res.json();
+
+                if (isAdminSessionError(res, json)) {
+                    redirectToAdminLogin();
+                    return;
+                }
 
                 if (!json.success) {
                     if (formErrorEl) {

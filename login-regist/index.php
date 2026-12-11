@@ -7,6 +7,19 @@ require_once __DIR__ . '/auth/remember-me.php';
 
 if (!isset($_GET['code']) && sw_check_remember_me($pdo)) {
     $loggedRole = strtolower(trim($_SESSION['role'] ?? ''));
+
+    if ($loggedRole !== '') {
+        $_SESSION['role'] = $loggedRole;
+    }
+    if (isset($_SESSION['user_id'])) {
+        $_SESSION['user_id'] = (int) $_SESSION['user_id'];
+    } elseif (isset($_SESSION['user']['user_id'])) {
+        $_SESSION['user_id'] = (int) $_SESSION['user']['user_id'];
+    }
+    if (empty($_SESSION['csrf_token']) || !is_string($_SESSION['csrf_token'])) {
+        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+    }
+
     switch ($loggedRole) {
         case 'admin':
             header('Location: ../admin/admin-dashboard.php');
@@ -50,8 +63,8 @@ if (isset($_GET['code'])) {
             'grant_type'    => 'authorization_code',
         ]),
     ]);
-    $tokenResponse = json_decode(curl_exec($ch), true);
-    curl_close($ch);
+    $tokenResponse = json_decode((string) curl_exec($ch), true);
+    unset($ch);
 
     if (isset($tokenResponse['access_token'])) {
         $ch = curl_init('https://www.googleapis.com/oauth2/v2/userinfo');
@@ -61,8 +74,8 @@ if (isset($_GET['code'])) {
                 'Authorization: Bearer ' . $tokenResponse['access_token'],
             ],
         ]);
-        $googleUser = json_decode(curl_exec($ch), true);
-        curl_close($ch);
+        $googleUser = json_decode((string) curl_exec($ch), true);
+        unset($ch);
 
         if (!empty($googleUser['email'])) {
             $email     = strtolower(trim($googleUser['email']));
@@ -158,11 +171,15 @@ if (isset($_GET['code'])) {
 
                 session_regenerate_id(true);
 
-                $_SESSION['user_id'] = $user['user_id'];
+                $_SESSION['user_id'] = (int) $user['user_id'];
                 $_SESSION['name']    = $user['name'];
                 $_SESSION['email']   = $user['email'];
                 $_SESSION['phone']   = $user['phone_number'];
-                $_SESSION['role']    = $user['role'];
+                $_SESSION['role']    = $role;
+
+                if (empty($_SESSION['csrf_token']) || !is_string($_SESSION['csrf_token'])) {
+                    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+                }
 
                 $_SESSION['user'] = [
                     'id'               => $user['user_id'],

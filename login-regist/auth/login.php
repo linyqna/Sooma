@@ -60,11 +60,15 @@ try {
 
     session_regenerate_id(true);
 
-    $_SESSION['user_id'] = $user['user_id'];
+    $_SESSION['user_id'] = (int) $user['user_id'];
     $_SESSION['name']    = $user['name'];
     $_SESSION['email']   = $user['email'];
     $_SESSION['phone']   = $user['phone_number'];
-    $_SESSION['role']    = $user['role'];
+    $_SESSION['role']    = $role;
+
+    if (empty($_SESSION['csrf_token']) || !is_string($_SESSION['csrf_token'])) {
+        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+    }
 
     $_SESSION['user'] = [
         'id'               => $user['user_id'],

@@ -44,41 +44,32 @@ $action     = (string) ($_POST['action'] ?? '');
 $scheduleId = (int) ($_POST['schedule_id'] ?? 0);
 $targetQty  = max(1, min(2, (int) ($_POST['qty'] ?? 1)));
 
-/**
- * Validasi aturan booking kelas reguler:
- * 1. Hanya bisa dibooking maksimal H+3 dari tanggal hari ini (WIB).
- * 2. Last booking maksimal 24 jam sebelum kelas dimulai (> 24 jam).
- */
 function validateRegularBookingWindow(string $scheduleDate, string $startTime, string $classType): ?string
 {
-    if (stripos($classType, 'private') !== false) {
-        return null;
-    }
-
     $tz = new DateTimeZone('Asia/Jakarta');
     $nowWib = new DateTimeImmutable('now', $tz);
     $todayStart = $nowWib->setTime(0, 0, 0);
 
-    $cleanTime = substr(trim($startTime), 0, 5);
-    $startDt = DateTimeImmutable::createFromFormat('Y-m-d H:i', "{$scheduleDate} {$cleanTime}", $tz);
-    $schedDay = DateTimeImmutable::createFromFormat('Y-m-d', $scheduleDate, $tz);
-
-    if (!$startDt || !$schedDay) {
-        return 'Invalid schedule date or time.';
+    $schedDay = DateTimeImmutable::createFromFormat('Y-m-d', trim($scheduleDate), $tz);
+    if (!$schedDay) {
+        return 'Invalid schedule date.';
     }
 
     $schedDayStart = $schedDay->setTime(0, 0, 0);
     $dayDiff = (int) $todayStart->diff($schedDayStart)->format('%r%a');
 
+    if ($dayDiff < 1) {
+        return 'Booking for this class is closed because reservations must be made at least 1 day in advance.';
+    }
+
+    if (stripos($classType, 'private') !== false) {
+        return null;
+    }
+
     if ($dayDiff > 3) {
         $daysUntilOpen = $dayDiff - 3;
         $unit = $daysUntilOpen === 1 ? 'day' : 'days';
         return "This class is not open for booking yet. Upcoming in {$daysUntilOpen} {$unit}.";
-    }
-
-    $secondsUntilStart = $startDt->getTimestamp() - $nowWib->getTimestamp();
-    if ($secondsUntilStart <= 24 * 3600) {
-        return 'Booking for this class is unavailable because it starts in less than 24 hours.';
     }
 
     return null;
@@ -133,13 +124,13 @@ try {
         exit;
     }
 
-    // Validasi awal payload sebelum bd_find_or_create_schedule agar tidak membuat jadwal liar
-    if (!empty($_POST['date']) && !empty($_POST['start'])) {
+    if (!empty($_POST['date'])) {
         $preCheckError = validateRegularBookingWindow(
             (string) $_POST['date'],
-            (string) $_POST['start'],
+            (string) ($_POST['start'] ?? ''),
             (string) ($_POST['type'] ?? 'Group')
         );
+
         if ($preCheckError !== null) {
             if ($scheduleId > 0) {
                 $pdo->prepare("DELETE FROM sooma_wellness.slot_holds WHERE schedule_id = :sid AND user_id = :uid")
@@ -224,7 +215,7 @@ try {
         SELECT COALESCE(COUNT(ba.attendee_id), 0)
           FROM sooma_wellness.booking_attendees ba
           JOIN sooma_wellness.bookings b ON b.booking_id = ba.booking_id
-         WHERE b.schedule_id = :sid
+         WHERE COALESCE(b.reschedule_schedule_id, b.schedule_id) = :sid
            AND " . bd_active_hold_sql('b')
     );
     $stmtUsed->execute([':sid' => $scheduleId]);

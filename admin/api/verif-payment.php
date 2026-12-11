@@ -24,9 +24,20 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     sendJson(405, ['success' => false, 'message' => 'Method not allowed.']);
 }
 
+if (
+    !isset($_SESSION['user_id'])
+    || strtolower(trim((string) ($_SESSION['role'] ?? ''))) !== 'admin'
+) {
+    sendJson(403, [
+        'success' => false,
+        'message' => 'Forbidden. Admin access is required.',
+        'reason'  => 'admin_required',
+    ]);
+}
+
 $csrf = (string) ($_POST['csrf_token'] ?? '');
-if (!empty($_SESSION['csrf_token']) && !hash_equals($_SESSION['csrf_token'], $csrf)) {
-    sendJson(403, ['success' => false, 'message' => 'Invalid CSRF token.']);
+if (empty($_SESSION['csrf_token']) || !hash_equals((string) $_SESSION['csrf_token'], $csrf)) {
+    sendJson(403, ['success' => false, 'message' => 'Invalid CSRF token.', 'reason' => 'csrf_invalid']);
 }
 
 require_once dirname(__DIR__, 2) . '/login-regist/connection.php';
@@ -150,6 +161,22 @@ try {
             sendJson(200, [
                 'success' => true,
                 'message' => 'Private class request rejected.',
+            ]);
+        }
+
+        $studioTz   = new DateTimeZone('Asia/Jakarta');
+        $todayWib   = new DateTimeImmutable('today', $studioTz);
+        $minWib     = $todayWib->modify('+1 day');
+        $reqDateStr = trim((string) ($req['preferred_date'] ?? ''));
+        $reqDateObj = DateTimeImmutable::createFromFormat('!Y-m-d', $reqDateStr, $studioTz);
+
+        if (!$reqDateObj || $reqDateObj < $minWib) {
+            $pdo->rollBack();
+            sendJson(422, [
+                'success' => false,
+                'message' => 'Cannot approve this private request because the preferred date ('
+                    . ($reqDateStr !== '' ? $reqDateStr : '-')
+                    . ') is already on the same day or has passed (minimum H+1 WIB). Please reject this request.',
             ]);
         }
 
@@ -459,5 +486,6 @@ try {
     if ($pdo->inTransaction()) {
         $pdo->rollBack();
     }
-    sendJson(500, ['success' => false, 'message' => 'Server error: ' . $e->getMessage()]);
+    error_log('[verif-payment] ' . $e->getMessage());
+    sendJson(500, ['success' => false, 'message' => 'Server error. Please try again.']);
 }

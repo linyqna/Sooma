@@ -27,6 +27,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'resch
         try {
             $pdo->exec("set search_path to sooma_wellness, public");
 
+            $tzWib = new DateTimeZone('Asia/Jakarta');
+            $tomorrowWibStr = (new DateTimeImmutable('tomorrow', $tzWib))->format('Y-m-d');
+
             $stmt = $pdo->prepare("
                 select
                     b.booking_id,
@@ -52,7 +55,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'resch
                 where b.booking_id = :booking_id
                   and c.user_id = :user_id
                   and b.booking_status = 'confirmed'
+                  and coalesce(b.is_rescheduled, false) = false
                   and lower(coalesce(cs_resched.class_type, cs.class_type, '')) <> 'private'
+                  and coalesce(cs_resched.schedule_date, cs.schedule_date) >= :tomorrow_wib
                 group by
                     b.booking_id,
                     b.reschedule_schedule_id,
@@ -73,8 +78,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'resch
                 limit 1
             ");
             $stmt->execute([
-                ':booking_id' => $bookingId,
-                ':user_id'    => (int) $userId,
+                ':booking_id'   => $bookingId,
+                ':user_id'      => (int) $userId,
+                ':tomorrow_wib' => $tomorrowWibStr,
             ]);
             $row = $stmt->fetch(PDO::FETCH_ASSOC);
 
@@ -237,5 +243,5 @@ require_once __DIR__ . '/../includes/header.php';
       'endpoint'          => '../assets/api/reschedule.php',
   ], JSON_UNESCAPED_SLASHES) ?>;
 </script>
-<script src="../assets/js/timetable.js?v=5"></script>
+<script src="../assets/js/timetable.js?v=6"></script>
 <?php require_once __DIR__ . '/../includes/footer.php'; ?>

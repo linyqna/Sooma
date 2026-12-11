@@ -2,6 +2,15 @@
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
+
+if (
+    !isset($_SESSION['user_id'])
+    || strtolower((string) ($_SESSION['role'] ?? '')) !== 'admin'
+) {
+    header('Location: ../login-regist/index.php?page=login');
+    exit;
+}
+
 if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 }

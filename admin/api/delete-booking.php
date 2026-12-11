@@ -16,10 +16,23 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     exit;
 }
 
-$csrf = (string) ($_POST['csrf_token'] ?? '');
-if (empty($_SESSION['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $csrf)) {
+if (
+    !isset($_SESSION['user_id'])
+    || strtolower(trim((string) ($_SESSION['role'] ?? ''))) !== 'admin'
+) {
     http_response_code(403);
-    echo json_encode(['success' => false, 'message' => 'Invalid CSRF token']);
+    echo json_encode([
+        'success' => false,
+        'message' => 'Forbidden. Admin access is required.',
+        'reason'  => 'admin_required',
+    ]);
+    exit;
+}
+
+$csrf = (string) ($_POST['csrf_token'] ?? '');
+if (empty($_SESSION['csrf_token']) || !hash_equals((string) $_SESSION['csrf_token'], $csrf)) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'Invalid CSRF token', 'reason' => 'csrf_invalid']);
     exit;
 }
 
@@ -37,6 +50,7 @@ try {
 
     echo json_encode(['success' => $stmt->rowCount() === 1]);
 } catch (Throwable $ex) {
+    error_log('[delete-booking] ' . $ex->getMessage());
     http_response_code(500);
-    echo json_encode(['success' => false, 'message' => $ex->getMessage()]);
+    echo json_encode(['success' => false, 'message' => 'Failed to delete booking.']);
 }

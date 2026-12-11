@@ -226,8 +226,7 @@ try {
     // Tentukan batas maksimal attendee (2 untuk reguler, atau kapasitas kelas untuk private)
     $maxBookingLimit = 2;
     $isPrivateSession = stripos((string) ($classQuery['type'] ?? ''), 'private') !== false
-        || stripos((string) ($classQuery['className'] ?? ''), 'private') !== false
-        || $hasAcceptedPrivate;
+        || stripos((string) ($classQuery['className'] ?? ''), 'private') !== false;
 
     if ($isPrivateSession) {
         $stCap = $pdo->prepare("SELECT member_slot FROM sooma_wellness.class_schedules WHERE schedule_id = :sid LIMIT 1");

@@ -13,36 +13,32 @@ if (!function_exists('e')) {
 
 function bd_validate_booking_window(string $scheduleDate, string $startTime, string $classType = 'Regular'): ?string
 {
-    if (stripos($classType, 'private') !== false) {
-        return null;
-    }
-
     $tz = new DateTimeZone('Asia/Jakarta');
     $nowWib = new DateTimeImmutable('now', $tz);
     $todayStart = $nowWib->setTime(0, 0, 0);
 
     $cleanDate = trim($scheduleDate);
-    $cleanTime = substr(trim($startTime), 0, 5);
-
-    $startDt = DateTimeImmutable::createFromFormat('!Y-m-d H:i', "{$cleanDate} {$cleanTime}", $tz);
     $schedDay = DateTimeImmutable::createFromFormat('!Y-m-d', $cleanDate, $tz);
 
-    if (!$startDt || !$schedDay || $schedDay->format('Y-m-d') !== $cleanDate) {
-        return 'Invalid class schedule date or time.';
+    if (!$schedDay || $schedDay->format('Y-m-d') !== $cleanDate) {
+        return 'Invalid class schedule date.';
     }
 
     $schedDayStart = $schedDay->setTime(0, 0, 0);
     $dayDiff = (int) $todayStart->diff($schedDayStart)->format('%r%a');
 
+    if ($dayDiff < 1) {
+        return 'Booking for this class is closed because reservations must be made at least 1 day in advance (H+1).';
+    }
+
+    if (stripos($classType, 'private') !== false) {
+        return null;
+    }
+
     if ($dayDiff > 3) {
         $daysUntilOpen = $dayDiff - 3;
         $unit = $daysUntilOpen === 1 ? 'day' : 'days';
         return "This class is not open for booking yet. Upcoming in {$daysUntilOpen} {$unit}.";
-    }
-
-    $secondsUntilStart = $startDt->getTimestamp() - $nowWib->getTimestamp();
-    if ($secondsUntilStart <= 24 * 3600) {
-        return 'Booking for this class is unavailable because it starts in less than 24 hours.';
     }
 
     return null;
@@ -363,7 +359,7 @@ function bd_schedule_availability(PDO $pdo, int $scheduleId, int $excludeBooking
                     SELECT COUNT(ba.attendee_id)
                       FROM booking_attendees ba
                       JOIN bookings b ON b.booking_id = ba.booking_id
-                     WHERE b.schedule_id = cs.schedule_id
+                    WHERE COALESCE(b.reschedule_schedule_id, b.schedule_id) = cs.schedule_id
                        AND b.booking_id <> :ex
                        AND ' . bd_active_hold_sql('b') . '
                 ), 0) AS used
@@ -562,7 +558,7 @@ function bd_reserve_slot(PDO $pdo, int $scheduleId, int $userId, array $data, ar
                     (SELECT COUNT(*) FROM sooma_wellness.booking_attendees ba WHERE ba.booking_id = bookings.booking_id) AS old_attendee_cnt,
                     NULLIF(to_jsonb(bookings)->>'user_package_id', '')::int AS old_up_id
                FROM sooma_wellness.bookings
-              WHERE schedule_id = :sid
+              WHERE COALESCE(reschedule_schedule_id, schedule_id) = :sid
                 AND booking_status IN ('waiting_payment', 'waiting_verification', 'confirmed')
                 AND (booking_id = :sess OR customer_id = :cid)
               ORDER BY booking_id DESC LIMIT 1
@@ -589,7 +585,9 @@ function bd_reserve_slot(PDO $pdo, int $scheduleId, int $userId, array $data, ar
             'SELECT COALESCE(COUNT(ba.attendee_id), 0)
                FROM sooma_wellness.booking_attendees ba
                JOIN sooma_wellness.bookings b ON b.booking_id = ba.booking_id
-              WHERE b.schedule_id = :sid AND b.booking_id <> :ex AND ' . bd_active_hold_sql('b')
+              WHERE COALESCE(b.reschedule_schedule_id, b.schedule_id) = :sid 
+               AND b.booking_id <> :ex 
+               AND ' . bd_active_hold_sql('b')
         );
         $st->execute([':sid' => $resolvedScheduleId, ':ex' => $excludeId]);
         $used = (int) $st->fetchColumn();
@@ -753,13 +751,13 @@ function bd_load_booking(PDO $pdo, int $id, int $userId): ?array
                 (SELECT COUNT(*) FROM booking_attendees ba WHERE ba.booking_id = b.booking_id) AS attendee_count,
                 (SELECT COUNT(*) * COALESCE(mc.price, 120000)::int
                    FROM booking_attendees ba
-                   JOIN class_schedules cs2 ON cs2.schedule_id = b.schedule_id
+                   JOIN class_schedules cs2 ON cs2.schedule_id = COALESCE(b.reschedule_schedule_id, b.schedule_id)
                    JOIN master_classes mc ON mc.class_id = cs2.class_id
                   WHERE ba.booking_id = b.booking_id) AS total_payment,
                 GREATEST(0, CEIL(EXTRACT(EPOCH FROM (b.expires_at - clock_timestamp()))))::int AS remaining
            FROM bookings b
            JOIN customers c ON c.customer_id = b.customer_id
-           LEFT JOIN class_schedules cs ON cs.schedule_id = b.schedule_id
+           LEFT JOIN class_schedules cs ON cs.schedule_id = COALESCE(b.reschedule_schedule_id, b.schedule_id)
           WHERE b.booking_id = :id"
     );
     $st->execute([':id' => $id]);

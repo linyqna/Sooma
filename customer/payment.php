@@ -268,6 +268,8 @@ try {
                coalesce(p.admin_note, '') as payment_admin_note,
                coalesce(mc.class_name, '') as class_name,
                coalesce(cs.class_type, '') as class_type,
+               cs.schedule_date,
+               cs.start_time,
                greatest(
                    1,
                    (select count(*) from sooma_wellness.booking_attendees ba where ba.booking_id = b.booking_id)
@@ -375,12 +377,19 @@ try {
         || strtolower((string) ($booking['payment_verification_status'] ?? '')) === 'rejected'
     );
 
+    $tzWib         = new DateTimeZone('Asia/Jakarta');
+    $todayWib      = (new DateTimeImmutable('now', $tzWib))->format('Y-m-d');
+    $schedDateStr  = trim((string) ($booking['schedule_date'] ?? ''));
+    $isPastOrToday = ($schedDateStr !== '' && $schedDateStr <= $todayWib);
+
     if (
         $booking
         && !$isRejectedPayment
         && $booking['status'] === 'waiting_payment'
-        && $booking['expires_at'] !== null
-        && (int) $booking['remaining'] === 0
+        && (
+            ($booking['expires_at'] !== null && (int) $booking['remaining'] === 0)
+            || $isPastOrToday
+        )
     ) {
         $pdo->prepare("
             update sooma_wellness.bookings
@@ -388,7 +397,6 @@ try {
                    updated_at = clock_timestamp()
              where booking_id = :id
                and booking_status = 'waiting_payment'
-               and coalesce(expires_at, booked_at + interval '30 minutes') <= clock_timestamp()
         ")->execute([':id' => $dbId]);
         $booking['status'] = 'expired';
     }
@@ -416,6 +424,7 @@ $savedPreselectedUpId = (int) (
         )
     )
 );
+$savedDraftClassQuery = $_SESSION['booking_draft']['class'] ?? [];
 unset($_SESSION['booking_draft']);
 
 if (empty($_SESSION['csrf'])) {
@@ -479,6 +488,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     if ($booking['status'] === 'expired' || $booking['status'] === 'cancelled') {
         $reply(false, 'This payment has expired. Please create a new booking.', 410);
+    }
+    if ($isPastOrToday) {
+        $reply(false, 'Payment is closed because the class schedule is already on the same day or has passed.', 410);
     }
     if ($isRejectedPayment && !$canReuploadReceipt) {
         $reply(false, 'Payment was rejected and cannot be re-uploaded.', 409);
@@ -846,7 +858,7 @@ $activeMsgType = $rejectNotice !== '' ? 'error' : ($flash['type'] ?? '');
 
 $formAction = 'payment.php?id=' . $dbId . ($isPrivateQs ? '&type=private' : '');
 $backUrl    = $bookingUrl;
-$classQuery = $_SESSION['booking_draft']['class'] ?? [];
+$classQuery = $savedDraftClassQuery;
 if (!empty($classQuery) && is_array($classQuery)) {
     $backUrl .= '?' . http_build_query($classQuery);
 }

@@ -582,7 +582,7 @@ try {
     $stmtExisting = $pdo->prepare("
         select booking_id as id, booking_code, booking_status as status
           from sooma_wellness.bookings
-         where schedule_id = :sid
+         where coalesce(reschedule_schedule_id, schedule_id) = :sid
            and customer_id = :cid
            and booking_status in ('waiting_payment', 'waiting_verification', 'confirmed')
          order by booking_id desc
@@ -614,11 +614,11 @@ try {
                 select coalesce(count(ba.attendee_id), 0)
                   from sooma_wellness.bookings b
                   join sooma_wellness.booking_attendees ba on ba.booking_id = b.booking_id
-                 where b.schedule_id = :sid
-                   and (
-                       b.booking_status in ('confirmed', 'waiting_verification')
-                       or (b.booking_status = 'waiting_payment' and (b.expires_at is null or b.expires_at > clock_timestamp()))
-                   )
+                where coalesce(b.reschedule_schedule_id, b.schedule_id) = :sid
+                  and (
+                     b.booking_status in ('confirmed', 'waiting_verification')
+                     or (b.booking_status = 'waiting_payment' and (b.expires_at is null or b.expires_at > clock_timestamp()))
+                  )
             ");
             $stBooked->execute([':sid' => $scheduleId]);
             $bookedCount = (int) $stBooked->fetchColumn();
@@ -949,25 +949,6 @@ require __DIR__ . '/../includes/header.php';
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caladea:ital@0;1&display=swap">
 <link rel="stylesheet" href="../assets/css/booking-detail.css">
-<style>
-    .bd-check {
-        position: relative;
-    }
-
-    .bd-check input[type="checkbox"] {
-        display: inline-block !important;
-        position: absolute;
-        left: 0;
-        top: 50%;
-        transform: translateY(-50%);
-        width: 18px;
-        height: 18px;
-        margin: 0;
-        opacity: 0;
-        cursor: pointer;
-        z-index: 2;
-    }
-</style>
 
 <main class="bd-page">
     <a href="<?= e($timetableUrl) ?>" class="bd-back" id="bd-back-btn">
@@ -1260,14 +1241,15 @@ require __DIR__ . '/../includes/header.php';
                 <ul>
                     <li>Payment must be made via BCA bank transfer and is non-refundable.</li>
                     <li>This package is for personal use only (non-transferable).</li>
-                    <li>Rescheduling must be done at least 12 hours before class (limited to one time).</li>
+                    <li>Online booking and rescheduling must be completed no later than H+1, meaning at least 1 calendar day before the class date (based on WIB). Same-day booking and rescheduling are not available. Each booking can be rescheduled only once.</li>
                 </ul>
             </section>
 
             <section class="tnc-section">
-                <h3>Cancellation &amp; Rescheduling</h3>
+                <h3>Cancellation &amp; No-Show</h3>
                 <ul>
-                    <li>Cancellations made less than 12 hours in advance are considered a no-show, and the session is forfeited.</li>
+                    <li>The 12-hour rule below applies only to cancellations and no-shows; it does not change the H+1 deadline for online booking and rescheduling.</li>
+                    <li>Cancellations made less than 12 hours before the class starts are considered a no-show, and the session is forfeited.</li>
                     <li>A minimum of 2 participants is required per class. If there are fewer than 2 participants, the studio reserves the right to cancel the class 12 hours in advance.</li>
                 </ul>
             </section>

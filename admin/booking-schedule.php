@@ -15,11 +15,18 @@ function jsonResponse(bool $success, string $message, array $data = [], int $sta
     exit;
 }
 
+$isAdminSession = isset($_SESSION['user_id'])
+    && strtolower((string) ($_SESSION['role'] ?? '')) === 'admin';
+
 try {
     $pdo->exec("SET search_path TO sooma_wellness, public");
 
     if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         $isPublicTimetable = (($_GET['public'] ?? '') === '1');
+
+        if (!$isPublicTimetable && !$isAdminSession) {
+            jsonResponse(false, 'Forbidden. Admin access is required.', ['reason' => 'admin_required'], 403);
+        }
         $whereClause = $isPublicTimetable
             ? "WHERE LOWER(COALESCE(cs.class_type, 'regular')) NOT LIKE '%private%'"
             : '';
@@ -79,7 +86,7 @@ try {
             ? "COALESCE(rc.req_past_due_count, 0) AS req_past_due_count"
             : "0 AS req_past_due_count";
 
-        $isPastDueCondition = "(
+        $isPastDueCondition = "COALESCE((
             LOWER(COALESCE(booking_status, '')) IN ('past_due', 'overdue', 'expired')
             OR LOWER(COALESCE(to_jsonb(bookings)->>'payment_status', '')) IN ('past_due', 'overdue', 'expired')
             OR (
@@ -97,7 +104,7 @@ try {
                     OR {$paymentOverdueSubquery}
                 )
             )
-        )";
+        ), FALSE)";
 
         $sql = "SELECT
                     cs.schedule_id,
@@ -122,26 +129,31 @@ try {
                 JOIN instructors i ON cs.instructor_id = i.instructor_id
                 JOIN users u ON i.user_id = u.user_id
                 LEFT JOIN (
-                    SELECT 
-                        schedule_id,
-                        COUNT(*) FILTER (
-                            WHERE LOWER(COALESCE(booking_status, '')) NOT IN ('cancelled', 'rejected', 'expired', 'past_due', 'overdue')
+                    SELECT
+                        COALESCE(bookings.reschedule_schedule_id, bookings.schedule_id) AS schedule_id,
+                        COALESCE(SUM(COALESCE(att.qty, 1)) FILTER (
+                            WHERE LOWER(COALESCE(bookings.booking_status, '')) NOT IN ('cancelled', 'rejected', 'expired', 'past_due', 'overdue')
                               AND NOT {$isPastDueCondition}
-                        ) AS booked_count,
-                        COUNT(*) FILTER (
-                            WHERE LOWER(COALESCE(booking_status, '')) IN ('paid', 'confirmed', 'completed')
+                        ), 0) AS booked_count,
+                        COALESCE(SUM(COALESCE(att.qty, 1)) FILTER (
+                            WHERE LOWER(COALESCE(bookings.booking_status, '')) IN ('paid', 'confirmed', 'completed')
                                OR LOWER(COALESCE(to_jsonb(bookings)->>'payment_status', '')) IN ('paid', 'verified', 'settled')
-                        ) AS paid_count,
-                        COUNT(*) FILTER (
-                            WHERE LOWER(COALESCE(booking_status, '')) IN ('unpaid', 'pending', 'waiting_payment')
+                        ), 0) AS paid_count,
+                        COALESCE(SUM(COALESCE(att.qty, 1)) FILTER (
+                            WHERE LOWER(COALESCE(bookings.booking_status, '')) IN ('unpaid', 'pending', 'waiting_payment')
                               AND NOT {$isPastDueCondition}
-                        ) AS unpaid_count,
-                        COUNT(*) FILTER (
+                        ), 0) AS unpaid_count,
+                        COALESCE(SUM(COALESCE(att.qty, 1)) FILTER (
                             WHERE {$isPastDueCondition}
-                        ) AS past_due_count
+                        ), 0) AS past_due_count
                     FROM bookings
-                    WHERE LOWER(COALESCE(booking_status, '')) NOT IN ('cancelled', 'rejected')
-                    GROUP BY schedule_id
+                    LEFT JOIN (
+                        SELECT booking_id, GREATEST(COUNT(attendee_id), 1) AS qty
+                        FROM booking_attendees
+                        GROUP BY booking_id
+                    ) att ON att.booking_id = bookings.booking_id
+                    WHERE LOWER(COALESCE(bookings.booking_status, '')) NOT IN ('cancelled', 'rejected')
+                    GROUP BY COALESCE(bookings.reschedule_schedule_id, bookings.schedule_id)
                 ) b ON cs.schedule_id = b.schedule_id
                 {$requestPastDueJoin}
                 {$whereClause}
@@ -188,6 +200,17 @@ try {
         jsonResponse(false, 'Invalid request method.', [], 405);
     }
 
+    // Semua aksi tulis (create / update / delete) wajib admin + token CSRF valid.
+    if (!$isAdminSession) {
+        jsonResponse(false, 'Forbidden. Admin access is required.', ['reason' => 'admin_required'], 403);
+    }
+
+    $csrfExpected = (string) ($_SESSION['csrf_token'] ?? '');
+    $csrfSent     = (string) ($_POST['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
+    if ($csrfExpected === '' || $csrfSent === '' || !hash_equals($csrfExpected, $csrfSent)) {
+        jsonResponse(false, 'Invalid security token. Please refresh the page and try again.', ['reason' => 'csrf_invalid'], 403);
+    }
+
     $action = $_POST['action'] ?? 'create';
 
     if ($action === 'delete') {
@@ -199,7 +222,7 @@ try {
         $pdo->beginTransaction();
 
         $schedStmt = $pdo->prepare("
-            SELECT schedule_id, class_type
+            SELECT schedule_id, class_type, schedule_date
             FROM class_schedules
             WHERE schedule_id = :schedule_id
             FOR UPDATE
@@ -212,12 +235,20 @@ try {
             jsonResponse(false, 'Schedule not found.', [], 404);
         }
 
+        $tz = new DateTimeZone('Asia/Jakarta');
+        $tomorrowWib = (new DateTimeImmutable('today', $tz))->modify('+1 day');
+        $existingSchedDay = DateTimeImmutable::createFromFormat('Y-m-d', (string) $schedule['schedule_date'], $tz);
+        if ($existingSchedDay && $existingSchedDay < $tomorrowWib) {
+            $pdo->rollBack();
+            jsonResponse(false, 'Today\'s or past schedules cannot be deleted.', [], 409);
+        }
+
         $isPrivate = stripos(trim((string) ($schedule['class_type'] ?? '')), 'private') !== false;
 
         $activeBookingsStmt = $pdo->prepare("
             SELECT *
             FROM bookings
-            WHERE schedule_id = :schedule_id
+            WHERE COALESCE(reschedule_schedule_id, schedule_id) = :schedule_id
               AND LOWER(COALESCE(booking_status, '')) NOT IN ('cancelled', 'expired', 'rejected')
         ");
         $activeBookingsStmt->execute([':schedule_id' => $scheduleId]);
@@ -334,26 +365,20 @@ try {
         jsonResponse(false, 'Please check all schedule fields (ensure End Time is after Start Time).', [], 422);
     }
 
-    // Pastikan timezone WIB konsisten
     $tz = new DateTimeZone('Asia/Jakarta');
-    $nowWib = new DateTimeImmutable('now', $tz);
-    $scheduleStartDt = DateTimeImmutable::createFromFormat('Y-m-d H:i', "{$date} {$startTime}", $tz);
+    $todayWib = new DateTimeImmutable('today', $tz);
+    $tomorrowWib = $todayWib->modify('+1 day');
 
-    if (!$scheduleStartDt) {
-        jsonResponse(false, 'Invalid schedule date or start time.', [], 422);
+    $schedDay = DateTimeImmutable::createFromFormat('Y-m-d', $date, $tz);
+    if (!$schedDay || $schedDay->format('Y-m-d') !== $date) {
+        jsonResponse(false, 'Invalid schedule date.', [], 422);
     }
 
-    $isPrivateClass = stripos($classType, 'private') !== false;
-    $minLeadSeconds = $isPrivateClass ? 0 : (24 * 3600); // Kelas reguler butuh minimal 24 jam sebelum mulai
-
     if ($action === 'create') {
-        if ($scheduleStartDt <= $nowWib) {
-            jsonResponse(false, 'Cannot create a schedule in the past.', [], 422);
-        }
-        if (!$isPrivateClass && ($scheduleStartDt->getTimestamp() - $nowWib->getTimestamp()) <= $minLeadSeconds) {
+        if ($schedDay < $tomorrowWib) {
             jsonResponse(
                 false,
-                'Group class schedules must be created at least 24 hours before start time so customers can book.',
+                'Schedules can only be created starting tomorrow (H+1). Same-day scheduling is not allowed.',
                 [],
                 422
             );
@@ -372,24 +397,38 @@ try {
             jsonResponse(false, 'Schedule not found.', [], 404);
         }
 
-        $existingStartDt = DateTimeImmutable::createFromFormat(
-            'Y-m-d H:i',
-            $existingRow['schedule_date'] . ' ' . substr((string) $existingRow['start_time'], 0, 5),
-            $tz
-        );
-
-        if ($existingStartDt && $existingStartDt <= $nowWib) {
-            jsonResponse(false, 'Past or ongoing schedules cannot be modified.', [], 422);
+        $existingDay = DateTimeImmutable::createFromFormat('Y-m-d', (string) $existingRow['schedule_date'], $tz);
+        if ($existingDay && $existingDay < $tomorrowWib) {
+            jsonResponse(false, 'Today\'s or past schedules cannot be modified.', [], 422);
         }
 
-        if ($scheduleStartDt <= $nowWib) {
-            jsonResponse(false, 'Schedule start time cannot be moved to the past.', [], 422);
-        }
-
-        if (!$isPrivateClass && ($scheduleStartDt->getTimestamp() - $nowWib->getTimestamp()) <= $minLeadSeconds) {
+        if ($schedDay < $tomorrowWib) {
             jsonResponse(
                 false,
-                'Group class schedules must be at least 24 hours before start time.',
+                'Schedule date must be at least tomorrow (H+1).',
+                [],
+                422
+            );
+        }
+
+        $bookedCheckStmt = $pdo->prepare("
+            SELECT COALESCE(SUM(sub.qty), 0)
+            FROM (
+                SELECT b.booking_id, GREATEST(COUNT(ba.attendee_id), 1) AS qty
+                FROM bookings b
+                LEFT JOIN booking_attendees ba ON ba.booking_id = b.booking_id
+                WHERE COALESCE(b.reschedule_schedule_id, b.schedule_id) = :id
+                  AND LOWER(COALESCE(b.booking_status, '')) NOT IN ('cancelled', 'rejected', 'expired', 'past_due', 'overdue')
+                GROUP BY b.booking_id
+            ) sub
+        ");
+        $bookedCheckStmt->execute([':id' => $scheduleId]);
+        $activeBookedCount = (int) $bookedCheckStmt->fetchColumn();
+
+        if ($memberSlot < $activeBookedCount) {
+            jsonResponse(
+                false,
+                "Member slot cannot be less than currently booked participants ({$activeBookedCount}).",
                 [],
                 422
             );

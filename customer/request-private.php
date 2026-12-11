@@ -9,7 +9,7 @@ if (session_status() === PHP_SESSION_NONE) {
 require_once __DIR__ . '/../includes/booking-service.php';
 
 if (!function_exists('e')) {
-    function e($value): string
+    function e(mixed $value): string
     {
         return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
     }
@@ -351,7 +351,7 @@ if ($userId > 0) {
 $classesList = rp_fetch_classes_list();
 $coachesList = rp_fetch_coaches_list();
 
-function rp_attendee_card($idx, array $a, bool $removable): void
+function rp_attendee_card(int|string $idx, array $a, bool $removable): void
 {
     $i = (string) $idx;
     if ($i === '0') {
@@ -406,6 +406,8 @@ function rp_attendee_card($idx, array $a, bool $removable): void
                     <input type="checkbox"
                         name="attendees[<?= e($i) ?>][not_pregnant]"
                         value="1"
+                        data-not-pregnant
+                        aria-required="true"
                         <?= !empty($a['not_pregnant']) ? 'checked' : '' ?> required>
                     <span class="bd-check__box" aria-hidden="true">
                         <i class="ph ph-square"></i>
@@ -424,27 +426,20 @@ $defaultAttendees = [[
     'phone'        => $currentUser['phone'],
     'email'        => $currentUser['email'],
     'medical'      => '',
-    'not_pregnant' => '1',
+    'not_pregnant' => '',
 ]];
 
 $studioTz    = new DateTimeZone('Asia/Jakarta');
-$nowWib      = new DateTimeImmutable('now', $studioTz);
 $todayObj    = new DateTimeImmutable('today', $studioTz);
+$minDateObj  = $todayObj->modify('+1 day');
 $maxDateObj  = $todayObj->modify('+7 days');
-$minDate     = $todayObj->format('Y-m-d');
+$minDate     = $minDateObj->format('Y-m-d');
 $maxDate     = $maxDateObj->format('Y-m-d');
 $activeClass = $classesList[0];
-$initDateObj = $todayObj;
+$initDateObj = $minDateObj;
 
-$timeSlots = ['07:00', '08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00', '18:00', '19:00'];
-$defaultSlot = '10:00';
-foreach ($timeSlots as $slot) {
-    $slotDt = new DateTimeImmutable($minDate . ' ' . $slot, $studioTz);
-    if ($slotDt > $nowWib) {
-        $defaultSlot = $slot;
-        break;
-    }
-}
+$timeSlots     = ['07:00', '08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00', '18:00', '19:00'];
+$defaultSlot   = '10:00';
 $defaultEndDt  = (new DateTimeImmutable($minDate . ' ' . $defaultSlot, $studioTz))->modify('+1 hour');
 $initTimeRange = str_replace(':', '.', $defaultSlot) . ' - ' . $defaultEndDt->format('H.i') . ' WIB';
 
@@ -603,7 +598,7 @@ require __DIR__ . '/../includes/header.php';
         </aside>
     </div>
 
-    <form id="rp-form" data-max="4" data-endpoint="../assets/api/submit-private-request.php" <?= $showSuccessOnLoad ? ' hidden' : '' ?>>
+    <form id="rp-form" data-max="4" data-endpoint="../assets/api/submit-private-request.php" novalidate <?= $showSuccessOnLoad ? ' hidden' : '' ?>>
         <div class="bd-layout">
             <div class="bd-left">
 
@@ -662,13 +657,9 @@ require __DIR__ . '/../includes/header.php';
                                     <div class="bd-field">
                                         <label class="bd-label" for="rp-time">Preferred Time (WIB)</label>
                                         <select class="bd-input rp-select" id="rp-time" name="start_time" required>
-                                            <?php foreach ($timeSlots as $slot):
-                                                $slotDt     = new DateTimeImmutable($minDate . ' ' . $slot, $studioTz);
-                                                $isPastSlot = ($slotDt <= $nowWib);
-                                            ?>
+                                            <?php foreach ($timeSlots as $slot): ?>
                                                 <option value="<?= e($slot) ?>"
-                                                    <?= $slot === $defaultSlot ? 'selected' : '' ?>
-                                                    <?= $isPastSlot ? 'disabled' : '' ?>>
+                                                    <?= $slot === $defaultSlot ? 'selected' : '' ?>>
                                                     <?= e(str_replace(':', '.', $slot)) ?> WIB (60 Mins)
                                                 </option>
                                             <?php endforeach; ?>
@@ -907,7 +898,7 @@ require __DIR__ . '/../includes/header.php';
     </form>
 
     <template id="rp-attendee-template">
-        <?php rp_attendee_card('__INDEX__', ['not_pregnant' => '1'], true); ?>
+        <?php rp_attendee_card('__INDEX__', ['not_pregnant' => ''], true); ?>
     </template>
 </main>
 
@@ -927,14 +918,16 @@ require __DIR__ . '/../includes/header.php';
                 <ul>
                     <li>Private session requests are subject to studio room and coach availability.</li>
                     <li>Payment must be made via BCA bank transfer after admin approval and is non-refundable.</li>
-                    <li>Rescheduling must be done at least 12 hours before class (limited to one time).</li>
+                    <li>Private session requests must be submitted from tomorrow (H+1) up to 7 days ahead (H+7), based on WIB; same-day requests are not available.</li>
+                    <li>Online booking must be completed no later than H+1, meaning at least 1 calendar day before the class date (based on WIB). Private sessions cannot be rescheduled online.</li>
                 </ul>
             </section>
 
             <section class="tnc-section">
-                <h3>Cancellation &amp; Rescheduling</h3>
+                <h3>Cancellation &amp; No-Show</h3>
                 <ul>
-                    <li>Cancellations made less than 12 hours in advance are considered a no-show, and the session is forfeited.</li>
+                    <li>The 12-hour rule below applies only to cancellations and no-shows; it does not change the H+1 deadline for online booking and requests.</li>
+                    <li>Cancellations made less than 12 hours before the class starts are considered a no-show, and the session is forfeited.</li>
                 </ul>
             </section>
 

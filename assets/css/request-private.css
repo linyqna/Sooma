@@ -249,3 +249,32 @@
         width: 100%;
     }
 }
+
+.bd-check {
+  position: relative;
+}
+
+.bd-check input[type="checkbox"] {
+  display: inline-block !important;
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  z-index: 2;
+}
+
+.bd-check input[type="checkbox"]:focus-visible + .bd-check__box {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.bd-check.is-invalid,
+.bd-check.is-invalid .bd-check__box {
+  color: #b42318;
+}

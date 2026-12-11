@@ -162,6 +162,25 @@
     var subtotalEl = document.getElementById('rp-subtotal');
     var totalEl = document.getElementById('rp-total');
 
+    var JAKARTA_TZ = 'Asia/Jakarta';
+    var jakartaDateFormatter = new Intl.DateTimeFormat('en-CA', {
+        timeZone: JAKARTA_TZ,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+    });
+
+    function getJakartaTodayStart() {
+        var parts = jakartaDateFormatter.formatToParts(new Date());
+        var y = 0, m = 0, day = 0;
+        for (var i = 0; i < parts.length; i++) {
+            if (parts[i].type === 'year') y = Number(parts[i].value);
+            if (parts[i].type === 'month') m = Number(parts[i].value);
+            if (parts[i].type === 'day') day = Number(parts[i].value);
+        }
+        return new Date(y, m - 1, day);
+    }
+
     function toLocalIsoDate(d) {
         var y = d.getFullYear();
         var m = d.getMonth() + 1;
@@ -170,17 +189,19 @@
     }
 
     function getAllowedDateBounds() {
-        var now = new Date();
-        var minObj = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-        var maxObj = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7);
+        var todayStart = getJakartaTodayStart();
+        var minObj = new Date(todayStart.getFullYear(), todayStart.getMonth(), todayStart.getDate() + 1);
+        var maxObj = new Date(todayStart.getFullYear(), todayStart.getMonth(), todayStart.getDate() + 7);
         return {
-            now: now,
+            todayStart: todayStart,
             minObj: minObj,
             maxObj: maxObj,
             minIso: toLocalIsoDate(minObj),
             maxIso: toLocalIsoDate(maxObj)
         };
     }
+
+    var isInitialDateSync = true;
 
     function syncDateAndTimeConstraints() {
         var bounds = getAllowedDateBounds();
@@ -189,14 +210,15 @@
             dateInput.min = bounds.minIso;
             dateInput.max = bounds.maxIso;
 
-            if (!dateInput.value) {
+            if (!dateInput.value || (isInitialDateSync && dateInput.value < bounds.minIso)) {
                 dateInput.value = bounds.minIso;
             }
         }
+        isInitialDateSync = false;
 
         var selectedDate = dateInput ? dateInput.value : bounds.minIso;
         if (selectedDate < bounds.minIso || selectedDate > bounds.maxIso) {
-            var rangeMsg = 'Please select a date between today (' + bounds.minIso + ') and 7 days from now (' + bounds.maxIso + ').';
+            var rangeMsg = 'Private sessions must be requested at least 1 day in advance (' + bounds.minIso + ' to ' + bounds.maxIso + ').';
             if (dateInput) {
                 dateInput.setCustomValidity(rangeMsg);
             }
@@ -212,40 +234,9 @@
         }
 
         if (timeSelect) {
-            var isToday = (selectedDate === bounds.minIso);
-            var currentMinutes = bounds.now.getHours() * 60 + bounds.now.getMinutes();
-            var options = Array.prototype.slice.call(timeSelect.options);
-            var firstEnabled = null;
-            var currentStillValid = false;
-
-            options.forEach(function (opt) {
-                var parts = (opt.value || '').split(':');
-                var slotMinutes = parts.length === 2
-                    ? (parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10))
-                    : 0;
-                var disabled = isToday && slotMinutes <= currentMinutes;
-                opt.disabled = disabled;
-
-                if (!disabled) {
-                    if (!firstEnabled) firstEnabled = opt;
-                    if (opt.value === timeSelect.value) currentStillValid = true;
-                }
+            Array.prototype.slice.call(timeSelect.options).forEach(function (opt) {
+                opt.disabled = false;
             });
-
-            if (!currentStillValid && firstEnabled) {
-                timeSelect.value = firstEnabled.value;
-            }
-
-            if (isToday && !firstEnabled) {
-                var noSlotMsg = 'All time slots for today have passed. Please choose another date within the next 7 days.';
-                timeSelect.setCustomValidity(noSlotMsg);
-                return {
-                    ok: false,
-                    message: noSlotMsg,
-                    bounds: bounds
-                };
-            }
-
             timeSelect.setCustomValidity('');
         }
 
@@ -642,6 +633,21 @@
                 updateAttendeeTitles();
             }
         });
+
+        attendeeList.addEventListener('change', function (e) {
+            var box = e.target;
+            if (!box || !box.matches || !box.matches('input[type="checkbox"][name$="[not_pregnant]"]')) return;
+
+            if (box.checked) {
+                box.removeAttribute('aria-invalid');
+                var label = box.closest('.bd-check');
+                if (label) label.classList.remove('is-invalid');
+            }
+
+            if (pregnancyErrorShown && !attendeeList.querySelector('.bd-check.is-invalid')) {
+                hideFormError();
+            }
+        });
     }
 
     [classSelect, dateInput, timeSelect, coachSelect, levelSelect, agreeBox, packageSelect].forEach(function (el) {
@@ -668,6 +674,7 @@
             var actionsBox = submitBtn.closest('.bd-actions') || submitBtn.parentNode;
             actionsBox.parentNode.insertBefore(errBox, actionsBox);
         }
+        errBox.setAttribute('role', 'alert');
         errBox.textContent = message;
         errBox.hidden = false;
     }
@@ -675,6 +682,58 @@
     function hideFormError() {
         var errBox = document.getElementById('rp-submit-error');
         if (errBox) errBox.hidden = true;
+        pregnancyErrorShown = false;
+    }
+
+    var pregnancyErrorShown = false;
+
+    function validatePregnancyConfirmation() {
+        if (!attendeeList) return true;
+
+        var cards = attendeeList.querySelectorAll('[data-attendee]');
+        var missing = [];
+        var firstCard = null;
+        var firstBox = null;
+
+        cards.forEach(function (card, index) {
+            var box = card.querySelector('input[type="checkbox"][name$="[not_pregnant]"]');
+            if (!box) return;
+
+            var label = box.closest('.bd-check');
+            if (box.checked) {
+                box.removeAttribute('aria-invalid');
+                if (label) label.classList.remove('is-invalid');
+                return;
+            }
+
+            box.setAttribute('aria-invalid', 'true');
+            if (label) label.classList.add('is-invalid');
+            setAttendeeOpen(card, true);
+
+            var nameInput = card.querySelector('[data-attendee-name]');
+            var personName = nameInput && nameInput.value.trim() ? nameInput.value.trim() : 'Attendee ' + (index + 1);
+            missing.push(personName);
+
+            if (!firstCard) {
+                firstCard = card;
+                firstBox = box;
+            }
+        });
+
+        if (!missing.length) return true;
+
+        var message = missing.length === 1
+            ? 'Please confirm that ' + missing[0] + ' is not currently pregnant by ticking the checkbox in the attendee form.'
+            : 'Please confirm that every participant is not currently pregnant (' + missing.join(', ') + ') by ticking each checkbox.';
+
+        showFormError(message);
+        pregnancyErrorShown = true;
+
+        if (firstBox) firstBox.focus();
+        if (firstCard && firstCard.scrollIntoView) {
+            firstCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        return false;
     }
 
     form.addEventListener('submit', function (e) {
@@ -702,6 +761,10 @@
             return;
         }
 
+        if (!validatePregnancyConfirmation()) {
+            return;
+        }
+
         if (!form.checkValidity()) {
             form.querySelectorAll('[data-rp-card]').forEach(function (card) {
                 if (card.querySelector(':invalid')) {
@@ -719,6 +782,7 @@
         }
 
         if (!agreeBox.checked) {
+            showFormError('Please tick "I agree to the T&C" before submitting your request.');
             agreeBox.focus();
             return;
         }

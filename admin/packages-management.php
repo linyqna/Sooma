@@ -6,6 +6,25 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
+if (
+    !isset($_SESSION['user_id'])
+    || strtolower(trim((string) ($_SESSION['role'] ?? ''))) !== 'admin'
+) {
+    if ($_SERVER['REQUEST_METHOD'] === 'POST' || isset($_GET['ajax'])) {
+        http_response_code(403);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode([
+            'ok'      => false,
+            'message' => 'Forbidden. Admin access is required.',
+            'reason'  => 'admin_required',
+        ]);
+        exit;
+    }
+
+    header('Location: ../login-regist/index.php?page=login');
+    exit;
+}
+
 require_once __DIR__ . '/../login-regist/connection.php';
 require_once __DIR__ . '/../includes/booking-service.php';
 

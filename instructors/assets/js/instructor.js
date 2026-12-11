@@ -135,6 +135,14 @@
             noteEl.textContent = 'Note: ' + (note || '-');
 
             content.appendChild(name);
+
+            if (person.rescheduled) {
+                var badge = document.createElement('span');
+                badge.className = 'participant-badge participant-badge--rescheduled';
+                badge.textContent = 'Rescheduled';
+                content.appendChild(badge);
+            }
+
             content.appendChild(document.createTextNode(' — '));
             content.appendChild(noteEl);
 

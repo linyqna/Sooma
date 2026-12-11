@@ -27,6 +27,22 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     sendJson(405, ['success' => false, 'message' => 'Method not allowed.']);
 }
 
+if (
+    !isset($_SESSION['user_id'])
+    || strtolower(trim((string) ($_SESSION['role'] ?? ''))) !== 'admin'
+) {
+    sendJson(403, [
+        'success' => false,
+        'message' => 'Forbidden. Admin access is required.',
+        'reason'  => 'admin_required',
+    ]);
+}
+
+$csrf = (string) ($_POST['csrf_token'] ?? '');
+if (empty($_SESSION['csrf_token']) || !hash_equals((string) $_SESSION['csrf_token'], $csrf)) {
+    sendJson(403, ['success' => false, 'message' => 'Invalid CSRF token.', 'reason' => 'csrf_invalid']);
+}
+
 $connPath = dirname(__DIR__, 2) . '/login-regist/connection.php';
 if (!file_exists($connPath)) {
     sendJson(500, ['success' => false, 'message' => 'Database connection file not found.']);
@@ -395,8 +411,9 @@ try {
     if ($pdo->inTransaction()) {
         $pdo->rollBack();
     }
+    error_log('[handler-request-private] ' . $e->getMessage());
     sendJson(500, [
         'success' => false,
-        'message' => 'Failed to process private request: ' . $e->getMessage(),
+        'message' => 'Failed to process private request. Please try again.',
     ]);
 }

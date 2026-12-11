@@ -3,16 +3,24 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
-require_once __DIR__ . '/../login-regist/connection.php';
-
-if (empty($_SESSION['user'])) {
-    header('Location: ../login.php');
+if (
+    !isset($_SESSION['user_id'])
+    || strtolower(trim((string) ($_SESSION['role'] ?? ''))) !== 'admin'
+) {
+    header('Location: ../login-regist/index.php?page=login');
     exit;
 }
 
-$userId = $_SESSION['user']['user_id'] ?? $_SESSION['user']['id'] ?? null;
+require_once __DIR__ . '/../login-regist/connection.php';
+
+if (empty($_SESSION['user'])) {
+    header('Location: ../login-regist/index.php?page=login');
+    exit;
+}
+
+$userId = $_SESSION['user']['user_id'] ?? $_SESSION['user']['id'] ?? $_SESSION['user_id'] ?? null;
 if (!$userId) {
-    header('Location: ../login.php');
+    header('Location: ../login-regist/index.php?page=login');
     exit;
 }
 
@@ -21,7 +29,7 @@ $headerLogo = 'black';
 $basePath   = '../assets/';
 
 if (empty($_SESSION['csrf_token'])) {
-    $_SESSION['csrf_token'] = bin2hex(random_bytes(16));
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 }
 
 function e(?string $value): string
@@ -137,7 +145,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             if (function_exists('finfo_open')) {
                 $finfo = finfo_open(FILEINFO_MIME_TYPE);
                 $mime  = finfo_file($finfo, $file['tmp_name']);
-                finfo_close($finfo);
+                unset($finfo);
             } else {
                 $imgInfo = @getimagesize($file['tmp_name']);
                 $mime    = $imgInfo['mime'] ?? '';
@@ -163,14 +171,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                             $newH   = (int) round($origH * $ratio);
                             $dstImg = imagecreatetruecolor($newW, $newH);
                             imagecopyresampled($dstImg, $srcImg, 0, 0, 0, 0, $newW, $newH, $origW, $origH);
-                            imagedestroy($srcImg);
+                            unset($srcImg);
                             $srcImg = $dstImg;
                         }
 
                         ob_start();
                         imagejpeg($srcImg, null, 70);
                         $binaryData = ob_get_clean();
-                        imagedestroy($srcImg);
+                        unset($srcImg);
                         $mime = 'image/jpeg';
                     }
                 }

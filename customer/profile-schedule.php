@@ -74,6 +74,9 @@ if ($userId && isset($pdo) && $pdo instanceof PDO) {
         $stmt->execute([':user_id' => (int) $userId]);
         $dbRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
+        $tzWib = new DateTimeZone('Asia/Jakarta');
+        $tomorrowWibStr = (new DateTimeImmutable('tomorrow', $tzWib))->format('Y-m-d');
+
         foreach ($dbRows as $r) {
             $rawStatus = strtolower((string) ($r['booking_status'] ?? ''));
 
@@ -90,8 +93,9 @@ if ($userId && isset($pdo) && $pdo instanceof PDO) {
                 continue;
             }
 
+            $activeDateIso = (string) ($r['active_date'] ?? '');
             $classLabel = trim((string) $r['class_name'] . (!empty($r['level']) ? ' ' . $r['level'] : ''));
-            $dateFormatted = !empty($r['active_date']) ? date('d M Y', strtotime((string) $r['active_date'])) : '-';
+            $dateFormatted = $activeDateIso !== '' ? date('d M Y', strtotime($activeDateIso)) : '-';
             $timeFormatted = !empty($r['active_start_time']) ? date('H.i', strtotime((string) $r['active_start_time'])) . ' WIB' : '';
             $dateLabel = trim($dateFormatted . ' ' . $timeFormatted);
 
@@ -101,13 +105,19 @@ if ($userId && isset($pdo) && $pdo instanceof PDO) {
 
             $countText = (int) ($r['attendee_count'] ?? 0) . ' / ' . (int) ($r['member_slot'] ?? 0);
             $classType = trim((string) ($r['class_type'] ?? '')) ?: 'Public';
-            $isPrivate = strcasecmp($classType, 'private') === 0;
+            $isPrivate = stripos((string) $classType, 'private') !== false;
+            $isRescheduled = !empty($r['is_rescheduled']) && $r['is_rescheduled'] !== 'f';
+            $canReschedule = ($tabStatus === 'upcoming')
+                && !$isPrivate
+                && !$isRescheduled
+                && ($activeDateIso !== '' && $activeDateIso >= $tomorrowWibStr);
 
             $item = [
                 'id'             => (int) $r['booking_id'],
                 'date_time'      => $dateLabel,
                 'original_time'  => $origLabel,
-                'is_rescheduled' => !empty($r['is_rescheduled']) && $r['is_rescheduled'] !== 'f',
+                'is_rescheduled' => $isRescheduled,
+                'can_reschedule' => $canReschedule,
                 'coach'          => $r['coach_name'] ?? '-',
                 'original_coach' => $r['original_coach_name'] ?? '-',
                 'class_name'     => $classLabel,
@@ -300,7 +310,7 @@ $rescheduledSuccess = isset($_GET['rescheduled']) && $_GET['rescheduled'] === '1
                                     </td>
                                     <td>
                                         <?php if ($row['status'] === 'upcoming'): ?>
-                                            <?php if (empty($row['is_private']) && empty($row['is_rescheduled'])): ?>
+                                            <?php if (!empty($row['can_reschedule'])): ?>
                                                 <form class="action-cell" id="form-booking-<?= (int) $row['id'] ?>" method="post" action="timetable.php">
                                                     <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
                                                     <input type="hidden" name="id" value="<?= (int) $row['id'] ?>">
@@ -345,11 +355,11 @@ $rescheduledSuccess = isset($_GET['rescheduled']) && $_GET['rescheduled'] === '1
                     <nav class="pagination" aria-label="Pagination">
                         <?php if ($page > 1): ?>
                             <a class="pagination__arrow" href="<?= e(schedule_url($tab, $page - 1)) ?>" aria-label="Previous page">
-                                <img src="assets/icons/pagination-prev.svg" alt="" width="8" height="15">
+                                <img src="../assets/icons/pagination-prev.svg" alt="" width="8" height="15">
                             </a>
                         <?php else: ?>
                             <span class="pagination__arrow is-disabled" aria-disabled="true">
-                                <img src="assets/icons/pagination-prev.svg" alt="" width="8" height="15">
+                                <img src="../assets/icons/pagination-prev.svg" alt="" width="8" height="15">
                             </span>
                         <?php endif; ?>
 
@@ -364,11 +374,11 @@ $rescheduledSuccess = isset($_GET['rescheduled']) && $_GET['rescheduled'] === '1
 
                         <?php if ($page < $total_pages): ?>
                             <a class="pagination__arrow" href="<?= e(schedule_url($tab, $page + 1)) ?>" aria-label="Next page">
-                                <img src="assets/icons/pagination-next.svg" alt="" width="8" height="15">
+                                <img src="../assets/icons/pagination-next.svg" alt="" width="8" height="15">
                             </a>
                         <?php else: ?>
                             <span class="pagination__arrow is-disabled" aria-disabled="true">
-                                <img src="assets/icons/pagination-next.svg" alt="" width="8" height="15">
+                                <img src="../assets/icons/pagination-next.svg" alt="" width="8" height="15">
                             </span>
                         <?php endif; ?>
                     </nav>

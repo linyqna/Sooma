@@ -1,6 +1,19 @@
 <?php
 session_start();
 
+if (
+    !isset($_SESSION['user_id'])
+    || strtolower((string) ($_SESSION['role'] ?? '')) !== 'admin'
+) {
+    header('Location: ../login-regist/index.php?page=login');
+    exit;
+}
+
+if (empty($_SESSION['csrf_token']) || !is_string($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+$csrfToken = $_SESSION['csrf_token'];
+
 $headerType = 'admin';
 $pageTitle = 'Schedule & Class';
 $bodyClass = 'admin-page';
@@ -101,6 +114,12 @@ $coachColors = [
                 id="scheduleDate">
 
             <input type="hidden" name="scheduleId" id="scheduleId">
+
+            <input
+                type="hidden"
+                name="csrf_token"
+                id="csrfToken"
+                value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
 
             <label class="form-field">
                 <span>Class Name</span>
@@ -203,7 +222,7 @@ $coachColors = [
 </div>
 <div class="schedule-toast" id="scheduleToast" role="status" aria-live="polite"></div>
 
-<script src="assets/js/schedule-class.js"></script>
+<script src="assets/js/schedule-class.js?v=3"></script>
 </body>
 
 </html>

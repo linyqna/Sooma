@@ -17,6 +17,19 @@ function jsonResponse(array $payload, int $statusCode = 200): void
     exit;
 }
 
+function isPrivateClassType(mixed $classType): bool
+{
+    return stripos((string) $classType, 'private') !== false;
+}
+
+function pgBool(mixed $value): bool
+{
+    if (is_bool($value)) {
+        return $value;
+    }
+    return in_array(strtolower(trim((string) $value)), ['1', 't', 'true', 'y', 'yes', 'on'], true);
+}
+
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     jsonResponse(['success' => false, 'message' => 'Method not allowed.'], 405);
 }
@@ -49,13 +62,13 @@ try {
     $pdo->exec("set search_path to sooma_wellness, public");
     $pdo->beginTransaction();
 
-    // 1. Kunci baris booking & validasi kepemilikan + status
     $stmtBooking = $pdo->prepare("
         select
             b.booking_id,
             b.schedule_id,
             b.reschedule_schedule_id,
-            b.booking_status
+            b.booking_status,
+            b.is_rescheduled
         from bookings b
         join customers c on b.customer_id = c.customer_id
         where b.booking_id = :booking_id
@@ -78,27 +91,48 @@ try {
         jsonResponse(['success' => false, 'message' => 'Only confirmed bookings can be rescheduled.'], 422);
     }
 
+    if (pgBool($booking['is_rescheduled'] ?? false)) {
+        $pdo->rollBack();
+        jsonResponse(['success' => false, 'message' => 'This booking has already been rescheduled once.'], 422);
+    }
+
     $currentScheduleId = (int) ($booking['reschedule_schedule_id'] ?: $booking['schedule_id']);
     if ($currentScheduleId === $newScheduleId) {
         $pdo->rollBack();
         jsonResponse(['success' => false, 'message' => 'Please choose a different schedule from your current slot.'], 422);
     }
 
-    // Pastikan booking saat ini bukan kelas Private
+    $tz          = new DateTimeZone('Asia/Jakarta');
+    $todayWib    = new DateTimeImmutable('today', $tz);
+    $tomorrowWib = $todayWib->modify('+1 day');
+
     $stmtCurSched = $pdo->prepare("
-        select class_type
+        select class_type, schedule_date
         from class_schedules
         where schedule_id = :schedule_id
     ");
     $stmtCurSched->execute([':schedule_id' => $currentScheduleId]);
     $curSched = $stmtCurSched->fetch(PDO::FETCH_ASSOC);
 
-    if ($curSched && strcasecmp((string) ($curSched['class_type'] ?? ''), 'private') === 0) {
+    if (!$curSched) {
+        $pdo->rollBack();
+        jsonResponse(['success' => false, 'message' => 'Current class schedule not found.'], 404);
+    }
+
+    if (isPrivateClassType($curSched['class_type'] ?? '')) {
         $pdo->rollBack();
         jsonResponse(['success' => false, 'message' => 'Private sessions cannot be rescheduled.'], 422);
     }
 
-    // 2. Hitung jumlah peserta & kunci jadwal tujuan
+    $curDay = DateTimeImmutable::createFromFormat('!Y-m-d', (string) ($curSched['schedule_date'] ?? ''), $tz);
+    if (!$curDay || $curDay < $tomorrowWib) {
+        $pdo->rollBack();
+        jsonResponse([
+            'success' => false,
+            'message' => 'Same-day or past classes can no longer be rescheduled.',
+        ], 422);
+    }
+
     $stmtAtt = $pdo->prepare("
         select greatest(count(attendee_id), 1) as qty
         from booking_attendees
@@ -126,27 +160,48 @@ try {
         jsonResponse(['success' => false, 'message' => 'Target class schedule not found.'], 404);
     }
 
-    if (strcasecmp((string) ($targetSched['class_type'] ?? ''), 'private') === 0) {
+    if (isPrivateClassType($targetSched['class_type'] ?? '')) {
         $pdo->rollBack();
         jsonResponse(['success' => false, 'message' => 'Cannot reschedule into a private session.'], 422);
     }
 
-    $tz = new DateTimeZone('Asia/Jakarta');
-    $now = new DateTimeImmutable('now', $tz);
-    $targetStart = new DateTimeImmutable(
-        $targetSched['schedule_date'] . ' ' . $targetSched['start_time'],
-        $tz
-    );
-
-    if (($targetStart->getTimestamp() - $now->getTimestamp()) <= 86400) {
+    $targetDay = DateTimeImmutable::createFromFormat('!Y-m-d', (string) ($targetSched['schedule_date'] ?? ''), $tz);
+    if (!$targetDay || $targetDay < $tomorrowWib) {
         $pdo->rollBack();
         jsonResponse([
             'success' => false,
-            'message' => 'This class starts in less than 24 hours and is no longer available for reschedule.',
+            'message' => 'Rescheduling is only available for classes starting tomorrow (H+1) or later. Same-day scheduling is closed.',
         ], 422);
     }
 
-    // 3. Cek sisa kuota slot pada jadwal tujuan
+    $stmtDup = $pdo->prepare("
+        select b2.booking_id
+        from bookings b2
+        join customers c2 on c2.customer_id = b2.customer_id
+        where c2.user_id = :user_id
+          and b2.booking_id <> :booking_id
+          and lower(coalesce(b2.booking_status, '')) in ('waiting_payment', 'waiting_verification', 'confirmed')
+          and not (
+              lower(coalesce(b2.booking_status, '')) = 'waiting_payment'
+              and b2.expires_at is not null
+              and b2.expires_at <= clock_timestamp()
+          )
+          and coalesce(b2.reschedule_schedule_id, b2.schedule_id) = :schedule_id
+        limit 1
+    ");
+    $stmtDup->execute([
+        ':user_id'     => (int) $userId,
+        ':booking_id'  => $bookingId,
+        ':schedule_id' => $newScheduleId,
+    ]);
+    if ($stmtDup->fetchColumn() !== false) {
+        $pdo->rollBack();
+        jsonResponse([
+            'success' => false,
+            'message' => 'You already have an active booking in the selected class. Please choose a different schedule.',
+        ], 409);
+    }
+
     $stmtBooked = $pdo->prepare("
         select coalesce(sum(sub.qty), 0) as total_booked
         from (
@@ -157,7 +212,12 @@ try {
             left join booking_attendees ba2 on b2.booking_id = ba2.booking_id
             where coalesce(b2.reschedule_schedule_id, b2.schedule_id) = :schedule_id
               and b2.booking_id <> :booking_id
-              and lower(coalesce(b2.booking_status, '')) not in ('cancelled', 'rejected', 'expired')
+              and lower(coalesce(b2.booking_status, '')) not in ('cancelled', 'rejected', 'expired', 'past_due', 'overdue')
+              and not (
+                  lower(coalesce(b2.booking_status, '')) = 'waiting_payment'
+                  and b2.expires_at is not null
+                  and b2.expires_at <= clock_timestamp()
+              )
             group by b2.booking_id
         ) sub
     ");
@@ -168,7 +228,24 @@ try {
     $totalBooked = (int) $stmtBooked->fetchColumn();
     $capacity    = (int) ($targetSched['member_slot'] ?? 0);
 
-    if (($capacity - $totalBooked) < $neededSpots) {
+    $otherHolds = 0;
+    $holdsTableExists = (bool) $pdo->query("select to_regclass('sooma_wellness.slot_holds')")->fetchColumn();
+    if ($holdsTableExists) {
+        $stmtHolds = $pdo->prepare("
+            select coalesce(sum(qty), 0)
+            from sooma_wellness.slot_holds
+            where schedule_id = :schedule_id
+              and user_id <> :user_id
+              and expires_at > clock_timestamp()
+        ");
+        $stmtHolds->execute([
+            ':schedule_id' => $newScheduleId,
+            ':user_id'     => (int) $userId,
+        ]);
+        $otherHolds = (int) $stmtHolds->fetchColumn();
+    }
+
+    if (($capacity - $totalBooked - $otherHolds) < $neededSpots) {
         $pdo->rollBack();
         jsonResponse([
             'success' => false,
@@ -176,7 +253,6 @@ try {
         ], 409);
     }
 
-    // 4. Update jadwal reschedule & catat waktu update jika kolom updated_at tersedia
     $hasUpdatedAt = (bool) $pdo->query("
         select 1
         from information_schema.columns

@@ -10,7 +10,7 @@ if (session_status() === PHP_SESSION_NONE) {
 
 header('Content-Type: application/json; charset=utf-8');
 
-function sendJsonResponse(int $statusCode, array $payload): void
+function sendJsonResponse(int $statusCode, array $payload): never
 {
     if (ob_get_length()) {
         ob_clean();
@@ -302,13 +302,21 @@ if (($classIdRaw === '' && $className === '') || $date === '' || $time === '') {
     sendJsonResponse(422, ['success' => false, 'message' => 'Please complete class, date, and time fields.']);
 }
 
-try {
-    $studioTz = new DateTimeZone('Asia/Jakarta');
-    $nowWib   = new DateTimeImmutable('now', $studioTz);
-    $todayWib = new DateTimeImmutable('today', $studioTz);
-    $maxWib   = $todayWib->modify('+7 days');
+$studioTz = new DateTimeZone('Asia/Jakarta');
+$todayWib = new DateTimeImmutable('today', $studioTz);
+$minWib   = $todayWib->modify('+1 day');
+$maxWib   = $todayWib->modify('+7 days');
 
-    $startDt  = new DateTimeImmutable($date . ' ' . $time, $studioTz);
+try {
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+        sendJsonResponse(422, ['success' => false, 'message' => 'Invalid preferred date format.']);
+    }
+
+    $cleanTime = substr($time, 0, 5);
+    $startDt   = DateTimeImmutable::createFromFormat('!Y-m-d H:i', $date . ' ' . $cleanTime, $studioTz);
+    if (!$startDt || $startDt->format('Y-m-d') !== $date) {
+        sendJsonResponse(422, ['success' => false, 'message' => 'Invalid preferred date or time format.']);
+    }
 } catch (Throwable $dtErr) {
     sendJsonResponse(422, ['success' => false, 'message' => 'Invalid preferred date or time format.']);
 }
@@ -326,17 +334,11 @@ if (!in_array($startDt->format('H:i'), $allowedSlots, true)) {
 }
 
 $reqDay = new DateTimeImmutable($startDt->format('Y-m-d'), $studioTz);
-if ($reqDay < $todayWib || $reqDay > $maxWib) {
+if ($reqDay < $minWib || $reqDay > $maxWib) {
     sendJsonResponse(422, [
         'success' => false,
-        'message' => 'Preferred date must be between today and 7 days from now.',
-    ]);
-}
-
-if ($startDt <= $nowWib) {
-    sendJsonResponse(422, [
-        'success' => false,
-        'message' => 'Selected time slot for today has already passed.',
+        'message' => 'Private sessions must be requested from tomorrow (H+1) up to 7 days ahead (H+7), WIB. Please choose a date between '
+            . $minWib->format('Y-m-d') . ' and ' . $maxWib->format('Y-m-d') . '.',
     ]);
 }
 
@@ -344,6 +346,7 @@ $endDt = $startDt->modify('+1 hour');
 
 $attendees = [];
 $medicalSummaryParts = [];
+$pregnancyUnconfirmed = [];
 
 foreach ((array) ($_POST['attendees'] ?? []) as $row) {
     if (!is_array($row)) {
@@ -367,6 +370,10 @@ foreach ((array) ($_POST['attendees'] ?? []) as $row) {
         'not_pregnant' => $np,
     ];
 
+    if (!$np) {
+        $pregnancyUnconfirmed[] = $name;
+    }
+
     if ($med !== '') {
         $medicalSummaryParts[] = $med;
     }
@@ -378,6 +385,13 @@ if (empty($attendees)) {
 
 if (count($attendees) > 4) {
     sendJsonResponse(422, ['success' => false, 'message' => 'Maximum 4 participants per private request.']);
+}
+
+if (!empty($pregnancyUnconfirmed)) {
+    sendJsonResponse(422, [
+        'success' => false,
+        'message' => 'Please confirm that every participant is not currently pregnant (' . implode(', ', $pregnancyUnconfirmed) . ').',
+    ]);
 }
 
 if ($paymentMethod === 'package' && $packageId <= 0) {

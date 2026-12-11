@@ -1,13 +1,15 @@
 <?php
-session_start();
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
 
 if (!isset($_SESSION['user_id'])) {
-    header('Location: ../index.php?page=login');
+    header('Location: ../login-regist/index.php?page=login');
     exit;
 }
 
-if (($_SESSION['role'] ?? '') !== 'customer') {
-    header('Location: ../index.php?page=login&error=unauthorized');
+if (strtolower(trim((string) ($_SESSION['role'] ?? ''))) !== 'customer') {
+    header('Location: ../login-regist/index.php?page=login&error=unauthorized');
     exit;
 }
 

@@ -135,11 +135,15 @@ function sw_check_remember_me(PDO $pdo): bool
 
         session_regenerate_id(true);
 
-        $_SESSION['user_id'] = $row['user_id'];
+        $_SESSION['user_id'] = (int) $row['user_id'];
         $_SESSION['name']    = $row['name'];
         $_SESSION['email']   = $row['email'];
         $_SESSION['phone']   = $row['phone_number'];
-        $_SESSION['role']    = $row['role'];
+        $_SESSION['role']    = $role;
+
+        if (empty($_SESSION['csrf_token']) || !is_string($_SESSION['csrf_token'])) {
+            $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+        }
 
         $_SESSION['user'] = [
             'id'               => $row['user_id'],

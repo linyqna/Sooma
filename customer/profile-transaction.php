@@ -92,10 +92,15 @@ $stmt = $pdo->prepare("
            mc.class_name,
            coalesce(cs.class_type, 'Public') as type,
            coalesce(cs.level, 'All Level') as level,
-           coalesce(u_inst.name, 'Instructor') as coach
+           coalesce(u_inst.name, 'Instructor') as coach,
+           coalesce(b.is_rescheduled, false) as is_rescheduled,
+           cs_orig.schedule_date as orig_date,
+           to_char(cs_orig.start_time, 'HH24.MI') as orig_time_start,
+           to_char(cs_orig.end_time, 'HH24.MI') as orig_time_end
       from sooma_wellness.bookings b
       join sooma_wellness.customers c on c.customer_id = b.customer_id
       join sooma_wellness.class_schedules cs on cs.schedule_id = coalesce(b.reschedule_schedule_id, b.schedule_id)
+      left join sooma_wellness.class_schedules cs_orig on cs_orig.schedule_id = b.schedule_id
       join sooma_wellness.master_classes mc on mc.class_id = cs.class_id
       left join sooma_wellness.instructors inst on inst.instructor_id = cs.instructor_id
       left join sooma_wellness.users u_inst on u_inst.user_id = inst.user_id
@@ -112,6 +117,14 @@ $attStmt = $pdo->prepare("
      where booking_id = :bid
      order by attendee_id asc
 ");
+
+function txn_pg_bool(mixed $value): bool
+{
+    if (is_bool($value)) {
+        return $value;
+    }
+    return in_array(strtolower(trim((string) $value)), ['1', 't', 'true', 'y', 'yes', 'on'], true);
+}
 
 function txn_detect_reject_key(string $reasonRaw, string $noteRaw): string
 {
@@ -209,6 +222,10 @@ foreach ($dbRows as $r) {
         'attendees'         => $attendees,
         'is_package'        => false,
         'is_private'        => $isPrivate,
+        'is_rescheduled'    => txn_pg_bool($r['is_rescheduled'] ?? false),
+        'orig_date'         => (string) ($r['orig_date'] ?? ''),
+        'orig_time_start'   => (string) ($r['orig_time_start'] ?? ''),
+        'orig_time_end'     => (string) ($r['orig_time_end'] ?? ''),
     ];
 }
 
@@ -286,6 +303,10 @@ foreach ($pkgStmt->fetchAll(PDO::FETCH_ASSOC) as $pr) {
         'attendees'         => [['name' => $user_name, 'is_you' => true]],
         'is_package'        => true,
         'is_private'        => false,
+        'is_rescheduled'    => false,
+        'orig_date'         => '',
+        'orig_time_start'   => '',
+        'orig_time_end'     => '',
     ];
 }
 
@@ -375,6 +396,15 @@ foreach ($transactions as $t) {
         $payUrl .= '&type=private';
     }
 
+    $origDateLong  = '';
+    $origTimeRange = '';
+    if (!empty($t['is_rescheduled']) && !empty($t['orig_date'])) {
+        $origDateLong = format_long_date((string) $t['orig_date']);
+        if (!empty($t['orig_time_start'])) {
+            $origTimeRange = format_time_range((string) $t['orig_time_start'], (string) ($t['orig_time_end'] ?? ''));
+        }
+    }
+
     $modal_payload[(string) $t['id']] = [
         'image'            => $t['image'],
         'class_name'       => $t['class_name'],
@@ -395,6 +425,9 @@ foreach ($transactions as $t) {
         'retry_label'      => $t['retry_label'],
         'is_private'       => !empty($t['is_private']),
         'pay_url'          => $payUrl,
+        'is_rescheduled'      => !empty($t['is_rescheduled']) && $origDateLong !== '',
+        'original_date_long'  => $origDateLong,
+        'original_time_range' => $origTimeRange,
     ];
 }
 $sidebar_current     = basename($_SERVER['SCRIPT_NAME'] ?? 'profile-transaction.php');
@@ -573,6 +606,16 @@ $navbar_profile_href = 'profile.php';
                             </div>
                         </li>
 
+                        <li class="info-row" id="modalRescheduleRow" hidden>
+                            <div class="info-row__header">
+                                <i class="ph-fill ph-arrows-clockwise info-row__icon"></i>
+                                <div class="info-row__text">
+                                    <span class="txn-badge-rescheduled">Rescheduled</span>
+                                    <span>Initial schedule: <strong id="modalRescheduleInitial">-</strong></span>
+                                </div>
+                            </div>
+                        </li>
+
                         <li class="info-row">
                             <div class="info-row__header">
                                 <i class="ph-fill ph-users-three info-row__icon"></i>
@@ -671,6 +714,24 @@ $navbar_profile_href = 'profile.php';
 
                 var id = String(btn.getAttribute('data-id') || '');
                 var item = payload[id];
+
+                var reschedRow = document.getElementById('modalRescheduleRow');
+                var reschedInitial = document.getElementById('modalRescheduleInitial');
+                if (reschedRow) {
+                    if (item && item.is_rescheduled && item.original_date_long) {
+                        if (reschedInitial) {
+                            reschedInitial.textContent = item.original_date_long +
+                                (item.original_time_range ? ' \u2022 ' + item.original_time_range : '');
+                        }
+                        reschedRow.hidden = false;
+                    } else {
+                        if (reschedInitial) {
+                            reschedInitial.textContent = '-';
+                        }
+                        reschedRow.hidden = true;
+                    }
+                }
+
                 var wrap = document.getElementById('modalRejectActionWrap');
                 var link = document.getElementById('modalRejectActionBtn');
                 if (!wrap || !link) return;
