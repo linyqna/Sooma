@@ -32,7 +32,7 @@ try {
 
         echo json_encode([
             'verified'     => true,
-            'redirect_url' => 'index.php?page=reset_password'
+            'redirect_url' => 'entry.php?page=reset_password'
         ]);
         exit;
     }

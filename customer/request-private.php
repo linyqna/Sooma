@@ -6,6 +6,16 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
+$authUserId = $_SESSION['user_id']
+    ?? $_SESSION['id']
+    ?? ($_SESSION['user']['user_id'] ?? ($_SESSION['user']['id'] ?? null));
+
+if (empty($authUserId)) {
+    $currentPath = 'customer/' . basename($_SERVER['PHP_SELF']) . (!empty($_SERVER['QUERY_STRING']) ? '?' . $_SERVER['QUERY_STRING'] : '');
+    header('Location: ../login-regist/entry.php?page=login&redirect=' . urlencode($currentPath));
+    exit;
+}
+
 require_once __DIR__ . '/../includes/booking-service.php';
 
 if (!function_exists('e')) {
@@ -332,7 +342,7 @@ $timetableUrl = 'timetable.php';
 $packagesUrl  = 'packages.php';
 
 $sessionUser = $_SESSION['user'] ?? [];
-$userId      = (int) ($sessionUser['id'] ?? $sessionUser['user_id'] ?? 0);
+$userId      = (int) ($sessionUser['id'] ?? $sessionUser['user_id'] ?? $authUserId ?? 0);
 $currentUser = rp_fetch_user_profile($userId, $sessionUser);
 
 $packages = [];
@@ -365,7 +375,7 @@ function rp_attendee_card(int|string $idx, array $a, bool $removable): void
 ?>
     <div class="bd-attendee" data-attendee>
         <div class="bd-attendee__head">
-            <button type="button" class="bd-attendee__toggle" data-toggle-attendee
+            <button type="button" class="bd-attendee__toggle" data-toggle-panel
                 aria-expanded="true" aria-controls="<?= e($bodyId) ?>">
                 <i class="ph ph-user"></i>
                 <span class="js-attendee-title"><?= e($title) ?></span>

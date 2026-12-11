@@ -3,7 +3,7 @@ session_start();
 require_once dirname(__DIR__) . '/connection.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    header('Location: ../index.php?page=login');
+    header('Location: ../entry.php?page=login');
     exit;
 }
 
@@ -12,17 +12,17 @@ $password        = $_POST['password'] ?? '';
 $passwordConfirm = $_POST['password_confirm'] ?? '';
 
 if ($token === '' || !ctype_xdigit($token) || strlen($token) !== 64) {
-    header('Location: ../index.php?page=reset_password&error=expired');
+    header('Location: ../entry.php?page=reset_password&error=expired');
     exit;
 }
 
 if (strlen($password) < 8) {
-    header('Location: ../index.php?page=reset_password&token=' . urlencode($token) . '&error=weak');
+    header('Location: ../entry.php?page=reset_password&token=' . urlencode($token) . '&error=weak');
     exit;
 }
 
 if (!hash_equals($password, $passwordConfirm)) {
-    header('Location: ../index.php?page=reset_password&token=' . urlencode($token) . '&error=mismatch');
+    header('Location: ../entry.php?page=reset_password&token=' . urlencode($token) . '&error=mismatch');
     exit;
 }
 
@@ -45,7 +45,7 @@ try {
 
     if (!$resetRow) {
         $pdo->rollBack();
-        header('Location: ../index.php?page=reset_password&error=expired');
+        header('Location: ../entry.php?page=reset_password&error=expired');
         exit;
     }
 
@@ -73,7 +73,7 @@ try {
 
     $pdo->commit();
 
-    header('Location: ../index.php?page=login&success=password_reset');
+    header('Location: ../entry.php?page=login&success=password_reset');
     exit;
 
 } catch (Throwable $e) {
@@ -81,6 +81,6 @@ try {
         $pdo->rollBack();
     }
     error_log('RESET PASSWORD ERROR: ' . $e->getMessage());
-    header('Location: ../index.php?page=reset_password&token=' . urlencode($token) . '&error=server');
+    header('Location: ../entry.php?page=reset_password&token=' . urlencode($token) . '&error=server');
     exit;
 }

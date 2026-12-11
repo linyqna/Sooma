@@ -6,13 +6,20 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
+$userId = $_SESSION['user_id']
+    ?? $_SESSION['id']
+    ?? ($_SESSION['user']['user_id'] ?? ($_SESSION['user']['id'] ?? null));
+
+if (empty($userId)) {
+    $currentPath = 'customer/' . basename($_SERVER['PHP_SELF']) . (!empty($_SERVER['QUERY_STRING']) ? '?' . $_SERVER['QUERY_STRING'] : '');
+    header('Location: ../login-regist/entry.php?page=login&redirect=' . urlencode($currentPath));
+    exit;
+}
+
 require_once __DIR__ . '/../login-regist/connection.php';
 require_once __DIR__ . '/../includes/sync-booking-statuses.php';
 
 $user_avatar = $_SESSION['user']['avatar_url'] ?? 'assets/images/users/emilia-bonnita.png';
-$userId = $_SESSION['user_id']
-    ?? $_SESSION['id']
-    ?? ($_SESSION['user']['user_id'] ?? ($_SESSION['user']['id'] ?? null));
 
 $schedules = [];
 

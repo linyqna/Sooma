@@ -6,6 +6,16 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
+$authUserId = $_SESSION['user_id']
+    ?? $_SESSION['id']
+    ?? ($_SESSION['user']['user_id'] ?? ($_SESSION['user']['id'] ?? null));
+
+if (empty($authUserId)) {
+    $currentPath = 'customer/' . basename($_SERVER['PHP_SELF']) . (!empty($_SERVER['QUERY_STRING']) ? '?' . $_SERVER['QUERY_STRING'] : '');
+    header('Location: ../login-regist/entry.php?page=login&redirect=' . urlencode($currentPath));
+    exit;
+}
+
 require_once __DIR__ . '/../login-regist/connection.php';
 
 if (!function_exists('formatPackagePrice')) {
@@ -141,7 +151,7 @@ $bannerImage = $basePath . ($packageImages[strtolower($packageRaw)] ?? $packageI
 
 // Ambil profil customer dari session / database
 $sessionUser = $_SESSION['user'] ?? [];
-$userId      = (int) ($_SESSION['user_id'] ?? $sessionUser['user_id'] ?? $sessionUser['id'] ?? 0);
+$userId      = (int) ($_SESSION['user_id'] ?? $sessionUser['user_id'] ?? $sessionUser['id'] ?? $authUserId ?? 0);
 
 $user = [
     'name'  => (string) ($sessionUser['name'] ?? $_SESSION['name'] ?? ''),

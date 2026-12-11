@@ -27,7 +27,7 @@ $page = [
     'title'       => 'About Us',
     'description' => 'Sooma Wellness helps you build a strong, balanced, and pain-free body through guided and mindful pilates and yoga.',
     'current'     => 'about',
-    'book_url'    => 'booking.php',
+    'book_url'    => 'timetable.php',
 ];
 
 $logo_crop_main   = ['h' => '388.53%', 'l' => '-15.51%', 't' => '-143.58%', 'w' => '130.11%'];

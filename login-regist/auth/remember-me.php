@@ -5,8 +5,13 @@ const SW_REMEMBER_DAYS = 7;
 
 function sw_send_remember_cookie(string $value, int $expiresTimestamp): void
 {
+    if (headers_sent()) {
+        return;
+    }
+
     $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-        || (($_SERVER['SERVER_PORT'] ?? null) == 443);
+        || (($_SERVER['SERVER_PORT'] ?? null) == 443)
+        || (strtolower($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
 
     setcookie(SW_REMEMBER_COOKIE_NAME, $value, [
         'expires'  => $expiresTimestamp,
@@ -23,9 +28,7 @@ function sw_set_remember_me(PDO $pdo, int $userId): void
     $validator = bin2hex(random_bytes(32));
     $tokenHash = hash('sha256', $validator);
     $expiresTs = time() + (86400 * SW_REMEMBER_DAYS);
-    $expiresAt = gmdate('Y-m-d H:i:sP', $expiresTs);
 
-    // Bersihkan token lama yang sudah kedaluwarsa milik user ini
     $cleanupStmt = $pdo->prepare(
         "DELETE FROM sooma_wellness.remember_tokens
          WHERE user_id = :user_id AND expires_at <= NOW()"
@@ -34,14 +37,13 @@ function sw_set_remember_me(PDO $pdo, int $userId): void
 
     $insertStmt = $pdo->prepare(
         "INSERT INTO sooma_wellness.remember_tokens (user_id, selector, token_hash, expires_at)
-         VALUES (:user_id, :selector, :token_hash, :expires_at)"
+         VALUES (:user_id, :selector, :token_hash, NOW() + make_interval(days => :days))"
     );
-    $insertStmt->execute([
-        ':user_id'    => $userId,
-        ':selector'   => $selector,
-        ':token_hash' => $tokenHash,
-        ':expires_at' => $expiresAt,
-    ]);
+    $insertStmt->bindValue(':user_id', $userId, PDO::PARAM_INT);
+    $insertStmt->bindValue(':selector', $selector, PDO::PARAM_STR);
+    $insertStmt->bindValue(':token_hash', $tokenHash, PDO::PARAM_STR);
+    $insertStmt->bindValue(':days', SW_REMEMBER_DAYS, PDO::PARAM_INT);
+    $insertStmt->execute();
 
     sw_send_remember_cookie($selector . ':' . $validator, $expiresTs);
 }
@@ -66,6 +68,10 @@ function sw_clear_remember_me(PDO $pdo): void
 
 function sw_check_remember_me(PDO $pdo): bool
 {
+    if (session_status() === PHP_SESSION_NONE && !headers_sent()) {
+        session_start();
+    }
+
     if (!empty($_SESSION['user_id'])) {
         return true;
     }
@@ -122,18 +128,19 @@ function sw_check_remember_me(PDO $pdo): bool
         $rotateStmt = $pdo->prepare(
             "UPDATE sooma_wellness.remember_tokens
              SET token_hash = :token_hash,
-                 expires_at = :expires_at
+                 expires_at = NOW() + make_interval(days => :days)
              WHERE token_id = :token_id"
         );
-        $rotateStmt->execute([
-            ':token_hash' => $newHash,
-            ':expires_at' => gmdate('Y-m-d H:i:sP', $newExpiresTs),
-            ':token_id'   => $row['token_id'],
-        ]);
+        $rotateStmt->bindValue(':token_hash', $newHash, PDO::PARAM_STR);
+        $rotateStmt->bindValue(':days', SW_REMEMBER_DAYS, PDO::PARAM_INT);
+        $rotateStmt->bindValue(':token_id', (int) $row['token_id'], PDO::PARAM_INT);
+        $rotateStmt->execute();
 
         sw_send_remember_cookie($selector . ':' . $newValidator, $newExpiresTs);
 
-        session_regenerate_id(true);
+        if (!headers_sent()) {
+            session_regenerate_id(true);
+        }
 
         $_SESSION['user_id'] = (int) $row['user_id'];
         $_SESSION['name']    = $row['name'];

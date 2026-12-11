@@ -6,8 +6,18 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
+$authUserId = $_SESSION['user_id']
+    ?? $_SESSION['id']
+    ?? ($_SESSION['user']['user_id'] ?? ($_SESSION['user']['id'] ?? null));
+
+if (empty($authUserId)) {
+    $currentPath = 'customer/' . basename($_SERVER['PHP_SELF']) . (!empty($_SERVER['QUERY_STRING']) ? '?' . $_SERVER['QUERY_STRING'] : '');
+    header('Location: ../login-regist/entry.php?page=login&redirect=' . urlencode($currentPath));
+    exit;
+}
+
 $requireLogin = true;
-$loginPage    = '../login-regist/index.php?page=login';
+$loginPage    = '../login-regist/entry.php?page=login';
 $timetableUrl = 'timetable.php';
 $paymentUrl   = 'payment.php';
 $packagesUrl  = 'packages.php';
@@ -404,17 +414,11 @@ function bd_attendee_card(
 
 $sessionUser = $_SESSION['user'] ?? [];
 
-if ($requireLogin && empty($sessionUser)) {
-    $redirectUrl = '/customer/booking-detail.php?' . http_build_query($_GET);
-    header('Location: ' . $loginPage . '&redirect=' . urlencode($redirectUrl));
-    exit;
-}
-
 $currentUser = [
-    'id'        => (int) ($sessionUser['id'] ?? $sessionUser['user_id'] ?? 0),
-    'name'      => (string) ($sessionUser['full_name'] ?? $sessionUser['name'] ?? $sessionUser['nama'] ?? ''),
-    'phone'     => (string) ($sessionUser['phone'] ?? $sessionUser['no_hp'] ?? ''),
-    'email'     => (string) ($sessionUser['email'] ?? ''),
+    'id'        => (int) ($sessionUser['id'] ?? $sessionUser['user_id'] ?? $authUserId ?? 0),
+    'name'      => (string) ($sessionUser['full_name'] ?? $sessionUser['name'] ?? $sessionUser['nama'] ?? $_SESSION['name'] ?? ''),
+    'phone'     => (string) ($sessionUser['phone'] ?? $sessionUser['no_hp'] ?? $_SESSION['phone'] ?? ''),
+    'email'     => (string) ($sessionUser['email'] ?? $_SESSION['email'] ?? ''),
     'birthdate' => (string) ($sessionUser['birthdate'] ?? $sessionUser['birth_date'] ?? $sessionUser['date_of_birth'] ?? $sessionUser['dob'] ?? $sessionUser['tanggal_lahir'] ?? ''),
 ];
 

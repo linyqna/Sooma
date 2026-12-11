@@ -6,6 +6,7 @@ if (session_status() === PHP_SESSION_NONE) {
 $pageTitle  = $pageTitle ?? 'Sooma Wellness';
 $bodyClass  = $bodyClass ?? '';
 $hideChrome = $hideChrome ?? false;
+$extraHead  = $extraHead ?? '';
 
 if (!empty($_SESSION['user'])) {
     $hdrUserId = $_SESSION['user']['user_id'] ?? $_SESSION['user']['id'] ?? null;
@@ -51,6 +52,18 @@ if (!function_exists('header_e')) {
     function header_e(?string $value): string
     {
         return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+    }
+}
+
+if (!function_exists('header_asset_version')) {
+    function header_asset_version(string $relativePath): string
+    {
+        if (file_exists($relativePath)) {
+            return (string) filemtime($relativePath);
+        }
+
+        $fallbackPath = __DIR__ . '/../' . ltrim(preg_replace('#^(\.\./)+#', '', $relativePath), '/');
+        return file_exists($fallbackPath) ? (string) filemtime($fallbackPath) : '1';
     }
 }
 
@@ -123,16 +136,23 @@ $isAuthPage = (strpos($_SERVER['REQUEST_URI'], 'login') !== false || strpos($_SE
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&family=Montserrat+Alternates:wght@400;500;600&display=swap" rel="stylesheet">
+    <?= $extraHead ?>
     <script src="https://unpkg.com/@phosphor-icons/web"></script>
 
     <?php if ($isAuthPage): ?>
-        <link rel="stylesheet" href="<?= header_e($assetBase) ?>css/auth.css">
+        <?php $authHref = $assetBase . 'css/auth.css'; ?>
+        <link rel="stylesheet" href="<?= header_e($authHref) ?>?v=<?= header_e(header_asset_version($authHref)) ?>">
     <?php else: ?>
-        <link rel="stylesheet" href="<?= header_e($assetBase) ?>css/header.css">
-        <link rel="stylesheet" href="<?= header_e($assetBase) ?>css/footer.css">
+        <?php
+        $headerHref = $assetBase . 'css/header.css';
+        $footerHref = $assetBase . 'css/footer.css';
+        ?>
+        <link rel="stylesheet" href="<?= header_e($headerHref) ?>?v=<?= header_e(header_asset_version($headerHref)) ?>">
+        <link rel="stylesheet" href="<?= header_e($footerHref) ?>?v=<?= header_e(header_asset_version($footerHref)) ?>">
 
         <?php if (!empty($pageCss)): ?>
-            <link rel="stylesheet" href="<?= header_e($pageCssBase) ?>css/<?= header_e($pageCss) ?>">
+            <?php $pageCssHref = $pageCssBase . 'css/' . $pageCss; ?>
+            <link rel="stylesheet" href="<?= header_e($pageCssHref) ?>?v=<?= header_e(header_asset_version($pageCssHref)) ?>">
         <?php endif; ?>
     <?php endif; ?>
 </head>
@@ -175,7 +195,7 @@ $isAuthPage = (strpos($_SERVER['REQUEST_URI'], 'login') !== false || strpos($_SE
                     Welcome, Coach <strong><?= header_e($coachName) ?></strong>
                 </div>
 
-           <?php else: ?>
+            <?php else: ?>
                 <nav class="site-nav" aria-label="Main navigation">
                     <ul class="site-nav__list">
                         <?php foreach ($customerMenus as $slug => $label):
@@ -196,11 +216,9 @@ $isAuthPage = (strpos($_SERVER['REQUEST_URI'], 'login') !== false || strpos($_SE
             <?php endif; ?>
 
             <div class="site-header__actions">
-                <?php if ($headerType === 'admin' || $headerType === 'instructor' || $headerType === 'customer'): ?>
-                    <a href="../login-regist/auth/logout.php" class="site-header__logout">Logout</a>
-                <?php endif; ?>
-
                 <?php if (!empty($userSession)): ?>
+                    <a href="../login-regist/auth/logout.php" class="site-header__logout">Logout</a>
+
                     <a class="site-header__avatar" href="<?= header_e($navbar_profile_href ?? $defaultProfileHref) ?>" aria-label="My profile">
                         <?php if ($rawAvatar !== ''): ?>
                             <img src="<?= header_e($rawAvatar) ?>" alt="<?= header_e($userSession['name'] ?? 'Profile') ?>">
@@ -209,6 +227,7 @@ $isAuthPage = (strpos($_SERVER['REQUEST_URI'], 'login') !== false || strpos($_SE
                         <?php endif; ?>
                     </a>
                 <?php else: ?>
+                    <a class="site-header__signup-btn" href="../login-regist/auth/register.php">Sign Up</a>
                     <a class="site-header__login-btn" href="../login-regist/auth/login.php">Sign In</a>
                 <?php endif; ?>
 
@@ -222,10 +241,10 @@ $isAuthPage = (strpos($_SERVER['REQUEST_URI'], 'login') !== false || strpos($_SE
 
         <?php if (!empty($userSession)): ?>
             <script>
-                (function () {
+                (function() {
                     function updateNavbarAvatar(src) {
                         if (!src) return;
-                        document.querySelectorAll('.site-header__avatar').forEach(function (link) {
+                        document.querySelectorAll('.site-header__avatar').forEach(function(link) {
                             var img = link.querySelector('img');
                             if (img) {
                                 img.src = src;
@@ -245,12 +264,12 @@ $isAuthPage = (strpos($_SERVER['REQUEST_URI'], 'login') !== false || strpos($_SE
 
                     if ('BroadcastChannel' in window) {
                         var ch = new BroadcastChannel('sooma_avatar_sync');
-                        ch.addEventListener('message', function (e) {
+                        ch.addEventListener('message', function(e) {
                             if (e.data && e.data.avatar_url) updateNavbarAvatar(e.data.avatar_url);
                         });
                     }
 
-                    window.addEventListener('storage', function (e) {
+                    window.addEventListener('storage', function(e) {
                         if (e.key === 'sooma_avatar_sync' && e.newValue) {
                             try {
                                 var payload = JSON.parse(e.newValue);

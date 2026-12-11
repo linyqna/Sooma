@@ -151,7 +151,9 @@ $current_page = 'class';
                         </li>
                     </ul>
 
-                    <a class="btn btn--primary class-hero__cta" href="timetable.php">Book Now</a>
+                    <a class="btn btn--primary class-hero__cta js-require-login"
+                       data-login-redirect="customer/timetable.php"
+                       href="timetable.php">Book Now</a>
                 </div>
 
                 <figure class="class-hero__media">
@@ -188,6 +190,7 @@ $current_page = 'class';
 
     </main>
 
+    <?php require_once __DIR__ . '/../includes/login-required-modal.php'; ?>
     <?php include __DIR__ . '/../includes/footer.php'; ?>
 
 </body>

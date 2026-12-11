@@ -7,6 +7,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const nextWeekBtn = document.getElementById("nextWeek");
 
   const ttMode = window.TIMETABLE_MODE || {};
+  const isLoggedIn = Boolean(ttMode.isLoggedIn);
   const isRescheduleMode = Boolean(ttMode.isReschedule && ttMode.bookingId);
   const currentScheduleId = Number(ttMode.currentScheduleId || 0);
   const requiredAttendees = Math.max(1, Number(ttMode.attendeeCount || 1));
@@ -152,11 +153,15 @@ document.addEventListener("DOMContentLoaded", () => {
   async function submitReschedule(targetItem) {
     if (!targetItem) return;
 
-    if (getDayDiff(parseLocalDate(targetItem.date), getTodayStart()) < 1) {
+    const hoursUntilStart =
+      (getStartDateTime(targetItem).getTime() - Date.now()) / (1000 * 60 * 60);
+    if (hoursUntilStart <= 24) {
       closeRescheduleModal();
       renderDates();
       renderSchedules();
-      alert("Rescheduling for this class is closed because same-day scheduling is not available.");
+      alert(
+        "Rescheduling for this class is closed because it starts in less than 24 hours.",
+      );
       return;
     }
 
@@ -380,7 +385,22 @@ document.addEventListener("DOMContentLoaded", () => {
     return `booking-detail.php?${params.toString()}`;
   }
 
-  function getScheduleBookingState(item, todayStart) {
+  function promptLoginForItem(item) {
+    const redirectTarget = "customer/" + buildBookingUrl(item);
+    if (typeof window.openLoginRequiredModal === "function") {
+      window.openLoginRequiredModal(redirectTarget);
+    } else {
+      window.location.href =
+        "../login-regist/entry.php?page=login&redirect=" +
+        encodeURIComponent(redirectTarget);
+    }
+  }
+
+  function getScheduleBookingState(item, now, todayStart) {
+    const startDateTime = getStartDateTime(item);
+    const msUntilStart = startDateTime.getTime() - now.getTime();
+    const hoursUntilStart = msUntilStart / (1000 * 60 * 60);
+
     const dayDiff = getDayDiff(parseLocalDate(item.date), todayStart);
 
     if (dayDiff > 3) {
@@ -525,6 +545,11 @@ document.addEventListener("DOMContentLoaded", () => {
               return;
             }
 
+            if (!isLoggedIn) {
+              promptLoginForItem(item);
+              return;
+            }
+
             if (isRescheduleMode) {
               openRescheduleModal(item);
               return;
@@ -566,7 +591,9 @@ document.addEventListener("DOMContentLoaded", () => {
               }
 
               if (data.status === "unauthenticated") {
-                window.location.href = buildBookingUrl(item);
+                promptLoginForItem(item);
+                actionBtn.disabled = false;
+                actionBtn.textContent = originalText;
                 return;
               }
 

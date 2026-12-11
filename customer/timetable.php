@@ -163,7 +163,10 @@ require_once __DIR__ . '/../includes/header.php';
         <span id="monthLabel"></span>
       </h2>
       <?php if (!$isRescheduleMode): ?>
-        <a href="request-private.php" class="private-request-btn" style="text-decoration: none; display: inline-flex; align-items: center;">
+        <a href="request-private.php"
+           class="private-request-btn js-require-login"
+           data-login-redirect="customer/request-private.php"
+           style="text-decoration: none; display: inline-flex; align-items: center;">
           ✚ Request Private
         </a>
       <?php endif; ?>
@@ -232,8 +235,10 @@ require_once __DIR__ . '/../includes/header.php';
   </div>
 <?php endif; ?>
 
+<?php require_once __DIR__ . '/../includes/login-required-modal.php'; ?>
 <script>
   window.TIMETABLE_MODE = <?= json_encode([
+      'isLoggedIn'        => !empty($userId),
       'isReschedule'      => $isRescheduleMode,
       'bookingId'         => $isRescheduleMode ? (int) $rescheduleCtx['booking_id'] : null,
       'bookingCode'       => $isRescheduleMode ? $rescheduleCtx['booking_code'] : null,

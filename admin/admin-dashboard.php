@@ -23,6 +23,47 @@ require_once file_exists($serviceInIncludes) ? $serviceInIncludes : $serviceInAp
 
 $dashboardData = getDashboardPayload($pdo, $_SESSION['csrf_token']);
 
+if (isset($pdo) && $pdo instanceof PDO && !empty($dashboardData['bookings']) && is_array($dashboardData['bookings'])) {
+    try {
+        $pdo->exec('SET search_path TO sooma_wellness, public');
+        $bookingIds = [];
+        foreach ($dashboardData['bookings'] as $item) {
+            $numId = (int) preg_replace('/\D+/', '', (string) ($item['id'] ?? ''));
+            if ($numId > 0) {
+                $bookingIds[$numId] = $numId;
+            }
+        }
+
+        if (!empty($bookingIds)) {
+            $placeholders = implode(',', array_fill(0, count($bookingIds), '?'));
+            $attStmt = $pdo->prepare("
+                SELECT booking_id, is_attended, checked_in_at
+                  FROM bookings
+                 WHERE booking_id IN ($placeholders)
+            ");
+            $attStmt->execute(array_values($bookingIds));
+            $attMap = [];
+            while ($r = $attStmt->fetch(PDO::FETCH_ASSOC)) {
+                $attMap[(int) $r['booking_id']] = [
+                    'is_attended'   => in_array($r['is_attended'], [true, 't', 'true', 1, '1'], true),
+                    'checked_in_at' => $r['checked_in_at'],
+                ];
+            }
+
+            foreach ($dashboardData['bookings'] as &$bRow) {
+                $numId = (int) preg_replace('/\D+/', '', (string) ($bRow['id'] ?? ''));
+                if ($numId > 0 && isset($attMap[$numId])) {
+                    $bRow['is_attended']   = $attMap[$numId]['is_attended'];
+                    $bRow['checked_in_at'] = $attMap[$numId]['checked_in_at'];
+                }
+            }
+            unset($bRow);
+        }
+    } catch (Throwable $e) {
+        error_log('[admin-dashboard attendance sync] ' . $e->getMessage());
+    }
+}
+
 $pageTitle  = 'Admin Dashboard';
 $bodyClass  = 'admin-dashboard-page';
 $headerType = 'admin';
@@ -52,6 +93,12 @@ function dash_is_private_accepted(array $b): bool
         return true;
     }
     return strtolower(trim((string) ($b['status'] ?? ''))) === 'confirmed';
+}
+
+function dash_is_attended(array $b): bool
+{
+    $raw = $b['is_attended'] ?? $b['attended'] ?? false;
+    return ($raw === true || $raw === 't' || $raw === 'true' || $raw === 1 || $raw === '1');
 }
 
 function dash_render_class_type(array $b): string
@@ -88,6 +135,8 @@ function dash_render_date_cell(array $b): string
     return $html;
 }
 
+$todayIso = (new DateTimeImmutable('now', new DateTimeZone('Asia/Jakarta')))->format('Y-m-d');
+
 $kpi = $dashboardData['kpi'];
 $kpiCards = [
     'total_user' => [
@@ -122,8 +171,11 @@ $kpiCards = [
 <link rel="stylesheet" href="./assets/css/admin-dashboard.css">
 
 <main class="dashboard-page"
+    data-today="<?= dash_e($todayIso) ?>"
+    data-csrf="<?= dash_e((string) $_SESSION['csrf_token']) ?>"
     data-fetch-endpoint="./api/dashboard-data.php"
     data-verify-endpoint="./api/verif-payment.php"
+    data-attendance-endpoint="./api/update-attendance.php"
     data-delete-endpoint="./api/delete-booking.php">
 
     <h1 class="dashboard-title">Dashboard</h1>
@@ -170,7 +222,16 @@ $kpiCards = [
         </div>
     </section>
 
-    <h2 class="section-title" style="margin-top: 20px;">Filter &amp; Search Bar</h2>
+    <div class="schedule-header" style="margin-top: 28px;">
+        <div>
+            <h2 class="section-title" style="margin-top: 0;">Daily Class Attendance</h2>
+            <p class="schedule-subtitle" id="scheduleDateLabel">Confirmed customers scheduled for today</p>
+        </div>
+        <div class="attendance-counter" id="attendanceCounter" aria-live="polite">
+            <i class="ph-fill ph-check-circle" aria-hidden="true"></i>
+            <span><strong id="attendedCount">0</strong> / <span id="totalDailyCount">0</span> Present</span>
+        </div>
+    </div>
 
     <div class="filter-bar" role="search">
         <label class="filter-control filter-control--search">
@@ -179,35 +240,33 @@ $kpiCards = [
                 aria-label="Search by booking ID or customer name">
         </label>
 
-        <div class="filter-control filter-control--date">
+        <div class="filter-control filter-control--date is-active">
             <i class="ph ph-calendar-blank filter-control__icon" aria-hidden="true"></i>
-            <span class="filter-control__text" id="filterDateText">Date</span>
-            <button type="button" class="filter-control__clear" id="filterDateClear" aria-label="Clear date filter" hidden>&times;</button>
-            <input type="date" id="filterDate" aria-label="Filter by date">
+            <span class="filter-control__text" id="filterDateText"><?= dash_e($todayIso) ?></span>
+            <button type="button" class="filter-control__clear" id="filterDateClear" aria-label="Reset to today" title="Reset to today">&times;</button>
+            <input type="date" id="filterDate" value="<?= dash_e($todayIso) ?>" aria-label="Filter by class date">
         </div>
 
         <label class="filter-control filter-control--status">
-            <i class="ph ph-tag filter-control__icon" aria-hidden="true"></i>
-            <select id="filterStatus" aria-label="Filter by payment status">
-                <option value="">All Status</option>
-                <option value="check">Check</option>
-                <option value="pending">Pending</option>
-                <option value="confirmed">Confirmed</option>
-                <option value="rejected">Rejected</option>
+            <i class="ph ph-user-check filter-control__icon" aria-hidden="true"></i>
+            <select id="filterAttendance" aria-label="Filter by attendance status">
+                <option value="">All Attendance</option>
+                <option value="present">Present (Arrived)</option>
+                <option value="absent">Not Arrived Yet</option>
             </select>
             <i class="ph ph-caret-down filter-control__chevron" aria-hidden="true"></i>
         </label>
     </div>
 
-    <section class="table-card" aria-label="Bookings">
+    <section class="table-card" aria-label="Confirmed Daily Class Attendance">
         <div class="table-card__scroll">
             <table class="bookings-table">
                 <colgroup>
                     <col style="width:10.5%">
-                    <col style="width:13.5%">
+                    <col style="width:14.0%">
                     <col style="width:14.5%">
-                    <col style="width:11.5%">
-                    <col style="width:12.5%">
+                    <col style="width:10.5%">
+                    <col style="width:13.0%">
                     <col style="width:14.5%">
                     <col style="width:15.0%">
                     <col style="width:8.0%">
@@ -218,43 +277,54 @@ $kpiCards = [
                         <th scope="col">Name</th>
                         <th scope="col">Class &amp; Level</th>
                         <th scope="col">Type Class</th>
-                        <th scope="col">Date</th>
+                        <th scope="col">Schedule</th>
                         <th scope="col">Medical Note</th>
-                        <th scope="col">Payment Receipt</th>
+                        <th scope="col">Attendance</th>
                         <th scope="col">Action</th>
                     </tr>
                 </thead>
                 <tbody id="bookingsBody">
                     <?php
-                    $bookingsList = (array) $dashboardData['bookings'];
+                    $bookingsList = array_filter((array) $dashboardData['bookings'], function ($b) {
+                        return strtolower(trim((string) ($b['status'] ?? ''))) === 'confirmed';
+                    });
                     foreach ($bookingsList as $b):
-                        $statusKey   = $b['status'];
-                        $statusLabel = $dashboardData['statusLabels'][$statusKey] ?? ucfirst($statusKey);
+                        $isAttended = dash_is_attended($b);
+                        $rowDate    = (string) ($b['date_iso'] ?? '');
+                        $isHidden   = ($rowDate !== $todayIso);
                     ?>
-                        <tr data-id="<?= dash_e($b['id']) ?>"
-                            data-name="<?= dash_e(strtolower($b['name'])) ?>"
-                            data-date="<?= dash_e($b['date_iso']) ?>"
-                            data-status="<?= dash_e($statusKey) ?>">
-                            <td><?= dash_e($b['display_id'] ?? $b['id']) ?></td>
-                            <td><?= dash_e($b['name']) ?></td>
-                            <td><?= dash_e($b['class_name']) ?><br><?= dash_e($b['level']) ?></td>
+                        <tr data-id="<?= dash_e((string) $b['id']) ?>"
+                            data-name="<?= dash_e(strtolower((string) $b['name'])) ?>"
+                            data-date="<?= dash_e($rowDate) ?>"
+                            data-status="confirmed"
+                            data-attended="<?= $isAttended ? '1' : '0' ?>"
+                            <?= $isHidden ? 'hidden' : '' ?>>
+                            <td><?= dash_e((string) ($b['display_id'] ?? $b['id'])) ?></td>
+                            <td><?= dash_e((string) $b['name']) ?></td>
+                            <td><?= dash_e((string) $b['class_name']) ?><br><?= dash_e((string) $b['level']) ?></td>
                             <td class="js-class-type-cell"><?= dash_render_class_type($b) ?></td>
                             <td><?= dash_render_date_cell($b) ?></td>
-                            <td><?= dash_e($b['medical']) ?></td>
+                            <td><?= dash_e((string) $b['medical']) ?></td>
                             <td>
-                                <button type="button"
-                                    class="status-badge status-badge--<?= dash_e($statusKey) ?> js-open-receipt"
-                                    data-id="<?= dash_e($b['id']) ?>"
-                                    aria-haspopup="dialog">
-                                    <?= dash_e($statusLabel) ?>
-                                </button>
+                                <label class="attendance-check <?= $isAttended ? 'is-checked' : '' ?>">
+                                    <input type="checkbox"
+                                        class="attendance-check__input js-toggle-attendance"
+                                        data-id="<?= dash_e((string) $b['id']) ?>"
+                                        <?= $isAttended ? 'checked' : '' ?>>
+                                    <span class="attendance-check__box" aria-hidden="true">
+                                        <i class="ph-bold ph-check"></i>
+                                    </span>
+                                    <span class="attendance-check__label">
+                                        <?= $isAttended ? 'Present' : 'Check In' ?>
+                                    </span>
+                                </label>
                             </td>
                             <td>
                                 <div class="row-actions">
-                                    <button type="button" class="icon-btn js-view-detail" data-id="<?= dash_e($b['id']) ?>" aria-haspopup="dialog" title="View detail">
+                                    <button type="button" class="icon-btn js-view-detail" data-id="<?= dash_e((string) $b['id']) ?>" aria-haspopup="dialog" title="View detail">
                                         <i class="ph-fill ph-eye" style="font-size: 24px;"></i>
                                     </button>
-                                    <button type="button" class="icon-btn js-delete" data-id="<?= dash_e($b['id']) ?>" title="Delete">
+                                    <button type="button" class="icon-btn js-delete" data-id="<?= dash_e((string) $b['id']) ?>" title="Delete">
                                         <i class="ph-fill ph-trash" style="font-size: 23px;"></i>
                                     </button>
                                 </div>
@@ -262,8 +332,8 @@ $kpiCards = [
                         </tr>
                     <?php endforeach; ?>
 
-                    <tr class="bookings-empty" id="bookingsEmpty" <?= !empty($bookingsList) ? 'hidden' : '' ?>>
-                        <td colspan="8">No bookings found.</td>
+                    <tr class="bookings-empty" id="bookingsEmpty" hidden>
+                        <td colspan="8">No confirmed classes scheduled for this date.</td>
                     </tr>
                 </tbody>
             </table>
@@ -281,82 +351,11 @@ $kpiCards = [
     </section>
 </main>
 
-<div class="dash-modal-overlay" id="receiptModal" aria-hidden="true">
-    <div class="dash-modal" role="dialog" aria-modal="true" aria-labelledby="receiptModalTitle" tabindex="-1">
-        <header class="dash-modal__header">
-            <div>
-                <p class="dash-modal__eyebrow">Verify Payment Receipt</p>
-                <h2 class="dash-modal__title" id="receiptModalTitle" data-field="display_id"></h2>
-            </div>
-            <button type="button" class="dash-modal__close" aria-label="Close" data-close>&times;</button>
-        </header>
-
-        <div class="dash-modal__body">
-            <dl class="info-grid info-grid--compact">
-                <div>
-                    <dt>Booking ID</dt>
-                    <dd data-field="display_id"></dd>
-                </div>
-                <div>
-                    <dt>Customer</dt>
-                    <dd data-field="name"></dd>
-                </div>
-                <div>
-                    <dt>Schedule</dt>
-                    <dd data-field="schedule"></dd>
-                </div>
-                <div>
-                    <dt>Coach</dt>
-                    <dd data-field="coach"></dd>
-                </div>
-                <div>
-                    <dt>Total Payment</dt>
-                    <dd class="info-grid__amount" data-field="amount"></dd>
-                </div>
-            </dl>
-
-            <figure class="receipt-figure">
-                <img id="receiptImage" src="" alt="Payment receipt" hidden>
-                <p class="receipt-figure__empty" id="receiptEmpty" hidden>No payment receipt has been uploaded yet.</p>
-            </figure>
-
-            <div class="receipt-feedback" id="receiptFeedback">
-                <label for="rejectionCategory" class="receipt-feedback__label">
-                    Rejection Category <span class="receipt-feedback__hint">(Required if rejected)</span>
-                </label>
-                <select id="rejectionCategory" name="rejection_category" class="receipt-feedback__input">
-                    <option value="">-- Select Rejection Category --</option>
-                    <option value="wrong_receipt">Invalid / Wrong Receipt</option>
-                    <option value="insufficient_funds">Insufficient Amount</option>
-                    <option value="schedule_conflict">Schedule Conflict</option>
-                </select>
-
-                <label for="rejectionReason" class="receipt-feedback__label" style="margin-top: 10px;">
-                    Admin Note / Rejection Reason <span class="receipt-feedback__hint">(Optional detail)</span>
-                </label>
-                <textarea
-                    id="rejectionReason"
-                    class="receipt-feedback__input"
-                    rows="3"
-                    placeholder="e.g., Transfer amount does not match, blurry receipt, or wrong destination account..."></textarea>
-                <p class="receipt-feedback__error" id="rejectionError" hidden>Please select a rejection category before rejecting this payment.</p>
-            </div>
-        </div>
-
-        <footer class="dash-modal__footer">
-            <p class="dash-modal__note" id="receiptNote" hidden></p>
-            <button type="button" class="btn-secondary" id="btnCloseReceipt" data-close hidden>Close</button>
-            <button type="button" class="btn-reject" id="btnReject">Reject</button>
-            <button type="button" class="btn-checked" id="btnApprove">Approve</button>
-        </footer>
-    </div>
-</div>
-
 <div class="dash-modal-overlay" id="detailModal" aria-hidden="true">
     <div class="dash-modal" role="dialog" aria-modal="true" aria-labelledby="detailModalTitle" tabindex="-1">
         <header class="dash-modal__header">
             <div>
-                <p class="dash-modal__eyebrow">Booking Detail</p>
+                <p class="dash-modal__eyebrow">Confirmed Booking Detail</p>
                 <h2 class="dash-modal__title" id="detailModalTitle" data-field="display_id"></h2>
             </div>
             <button type="button" class="dash-modal__close" aria-label="Close" data-close>&times;</button>
@@ -394,7 +393,11 @@ $kpiCards = [
                 </div>
                 <div>
                     <dt>Payment Status</dt>
-                    <dd><span class="status-badge status-badge--static" id="detailStatus"></span></dd>
+                    <dd><span class="status-badge status-badge--static status-badge--confirmed" id="detailStatus">Confirmed</span></dd>
+                </div>
+                <div>
+                    <dt>Attendance</dt>
+                    <dd id="detailAttendance"></dd>
                 </div>
             </dl>
         </div>
@@ -409,6 +412,126 @@ $kpiCards = [
 
 <script type="application/json" id="dashboard-data">
     <?= json_encode($dashboardData, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) ?>
+</script>
+<script>
+(function () {
+    const mainEl = document.querySelector('main.dashboard-page');
+    if (!mainEl) return;
+
+    const endpoint = mainEl.dataset.attendanceEndpoint || './api/update-attendance.php';
+    const csrfToken = mainEl.dataset.csrf || '';
+    const dataEl = document.getElementById('dashboard-data');
+    let payload = null;
+
+    if (dataEl) {
+        try {
+            payload = JSON.parse(dataEl.textContent || '{}');
+        } catch (_) {
+            payload = null;
+        }
+    }
+
+    function updateCounter() {
+        const rows = Array.from(document.querySelectorAll('#bookingsBody tr[data-id]')).filter((tr) => !tr.hidden);
+        const total = rows.length;
+        const present = rows.filter((tr) => {
+            const cb = tr.querySelector('.js-toggle-attendance');
+            return cb && cb.checked;
+        }).length;
+
+        const attendedCountEl = document.getElementById('attendedCount');
+        const totalCountEl = document.getElementById('totalDailyCount');
+        if (attendedCountEl) attendedCountEl.textContent = String(present);
+        if (totalCountEl) totalCountEl.textContent = String(total);
+    }
+
+    function syncModalAttendance(id, isAttended) {
+        if (payload && Array.isArray(payload.bookings)) {
+            const item = payload.bookings.find((b) => String(b.id) === String(id));
+            if (item) {
+                item.is_attended = isAttended;
+            }
+        }
+        const detailAtt = document.getElementById('detailAttendance');
+        const detailTitle = document.getElementById('detailModalTitle');
+        if (detailAtt && detailTitle && detailTitle.dataset.activeId === String(id)) {
+            detailAtt.textContent = isAttended ? 'Present' : 'Not Arrived Yet';
+        }
+    }
+
+    document.addEventListener('click', (e) => {
+        const viewBtn = e.target.closest('.js-view-detail');
+        const detailTitle = document.getElementById('detailModalTitle');
+        if (viewBtn && detailTitle) {
+            detailTitle.dataset.activeId = String(viewBtn.dataset.id || '');
+            const row = document.querySelector(`#bookingsBody tr[data-id="${CSS.escape(String(viewBtn.dataset.id || ''))}"]`);
+            const cb = row ? row.querySelector('.js-toggle-attendance') : null;
+            const detailAtt = document.getElementById('detailAttendance');
+            if (cb && detailAtt) {
+                setTimeout(() => {
+                    detailAtt.textContent = cb.checked ? 'Present' : 'Not Arrived Yet';
+                }, 0);
+            }
+        }
+    });
+
+    document.addEventListener('change', async (e) => {
+        const cb = e.target.closest('.js-toggle-attendance');
+        if (!cb) return;
+
+        const id = String(cb.dataset.id || '');
+        const nextChecked = cb.checked;
+        const labelWrap = cb.closest('.attendance-check');
+        const labelText = labelWrap ? labelWrap.querySelector('.attendance-check__label') : null;
+        const rowEl = cb.closest('tr[data-id]');
+
+        cb.disabled = true;
+        try {
+            const res = await fetch(endpoint, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-Token': csrfToken
+                },
+                body: JSON.stringify({
+                    id,
+                    is_attended: nextChecked,
+                    csrf_token: csrfToken
+                })
+            });
+
+            const data = await res.json();
+            if (!res.ok || !data.ok) {
+                throw new Error(data.message || 'Gagal menyimpan status check-in.');
+            }
+
+            const confirmedState = Boolean(data.is_attended);
+            cb.checked = confirmedState;
+            if (labelWrap) labelWrap.classList.toggle('is-checked', confirmedState);
+            if (labelText) labelText.textContent = confirmedState ? 'Present' : 'Check In';
+            if (rowEl) rowEl.dataset.attended = confirmedState ? '1' : '0';
+
+            syncModalAttendance(id, confirmedState);
+            updateCounter();
+        } catch (err) {
+            cb.checked = !nextChecked;
+            if (labelWrap) labelWrap.classList.toggle('is-checked', !nextChecked);
+            if (labelText) labelText.textContent = !nextChecked ? 'Present' : 'Check In';
+            updateCounter();
+            alert(err.message || 'Terjadi kesalahan saat menyimpan.');
+        } finally {
+            cb.disabled = false;
+        }
+    });
+
+    const observer = new MutationObserver(updateCounter);
+    const tbody = document.getElementById('bookingsBody');
+    if (tbody) {
+        observer.observe(tbody, { attributes: true, subtree: true, attributeFilter: ['hidden', 'data-attended'] });
+    }
+
+    updateCounter();
+})();
 </script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
 <script src="./assets/js/dashboard.js"></script>

@@ -6,7 +6,7 @@ require_once dirname(__DIR__) . '/connection.php';
 require_once __DIR__ . '/remember-me.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    header('Location: ../index.php?page=login');
+    header('Location: ../entry.php?page=login');
     exit;
 }
 
@@ -15,7 +15,7 @@ $password = $_POST['password'] ?? '';
 $remember = !empty($_POST['remember']);
 
 if ($email === '' || $password === '') {
-    header('Location: ../index.php?page=login&error=invalid');
+    header('Location: ../entry.php?page=login&error=invalid');
     exit;
 }
 
@@ -46,7 +46,7 @@ try {
     $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
     if (!$user || !password_verify($password, $user['password'])) {
-        header('Location: ../index.php?page=login&error=invalid');
+        header('Location: ../entry.php?page=login&error=invalid');
         exit;
     }
 
@@ -54,7 +54,7 @@ try {
     $role = strtolower(trim($user['role'] ?? ''));
 
     if (!in_array($role, $allowedRoles, true)) {
-        header('Location: ../index.php?page=login&error=invalid');
+        header('Location: ../entry.php?page=login&error=invalid');
         exit;
     }
 
@@ -99,12 +99,16 @@ try {
             break;
 
         case 'customer':
-            header('Location: ../../customer/homepage.php');
+            $target = !empty($_SESSION['after_login_redirect'])
+                ? '../' . $_SESSION['after_login_redirect']
+                : '../../customer/homepage.php';
+            unset($_SESSION['after_login_redirect']);
+            header('Location: ' . $target);
             break;
     }
     exit;
 } catch (Throwable $e) {
     error_log('LOGIN ERROR: ' . $e->getMessage());
-    header('Location: ../index.php?page=login&error=server');
+    header('Location: ../entry.php?page=login&error=server');
     exit;
 }
