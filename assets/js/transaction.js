@@ -159,7 +159,6 @@
             }
         }
 
-        // Payment Receipt preview
         var receiptSrc = String(item.payment_receipt || '').trim();
         if (receiptSrc !== '') {
             if (receiptImg) {

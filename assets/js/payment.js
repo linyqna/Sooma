@@ -46,7 +46,12 @@
   var timer = null;
 
   function pad(n) { return String(n).padStart(2, '0'); }
-  function fmtTime(s) { return pad(Math.floor(s / 60)) + ':' + pad(s % 60); }
+  function fmtTime(s) {
+    var h = Math.floor(s / 3600);
+    var m = Math.floor((s % 3600) / 60);
+    var sec = s % 60;
+    return h > 0 ? pad(h) + ':' + pad(m) + ':' + pad(sec) : pad(m) + ':' + pad(sec);
+  }
   function fmtSize(b) { return b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB'; }
 
   function say(text, type) {
@@ -55,19 +60,19 @@
     message.className = 'pay-message' + (type ? ' is-' + type : '');
   }
 
-function isActionAllowed() {
-  return status === 'waiting' || (status === 'rejected' && canReupload);
-}
-
-function setButtonLabel(btn, text) {
-  if (!btn) return;
-  var span = btn.querySelector('span');
-  if (span) {
-    span.textContent = text;
-  } else {
-    btn.textContent = text;
+  function isActionAllowed() {
+    return status === 'waiting' || (status === 'rejected' && canReupload);
   }
-}
+
+  function setButtonLabel(btn, text) {
+    if (!btn) return;
+    var span = btn.querySelector('span');
+    if (span) {
+      span.textContent = text;
+    } else {
+      btn.textContent = text;
+    }
+  }
 
   function setPackageControlsDisabled(disabled) {
     if (!packageBox) return;
@@ -146,8 +151,18 @@ function setButtonLabel(btn, text) {
       }
     }
   }
+
   function startTimer() {
-    var endAt = Date.now() + (parseInt(root.dataset.remaining, 10) || 0) * 1000;
+    var rawRemaining = parseInt(root.dataset.remaining, 10) || 0;
+    if (canReupload && rawRemaining <= 0) {
+      if (countdown) {
+        countdown.textContent = '--:--';
+        countdown.classList.remove('is-warning');
+      }
+      return;
+    }
+
+    var endAt = Date.now() + rawRemaining * 1000;
     function tick() {
       var s = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
       if (countdown) {
@@ -162,6 +177,7 @@ function setButtonLabel(btn, text) {
     tick();
     if (status === 'waiting') timer = setInterval(tick, 500);
   }
+
   function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
 
   function clearPreview() {
@@ -386,13 +402,13 @@ function setButtonLabel(btn, text) {
     }
     form.addEventListener('submit', onSubmit);
     if (uploadBtn) {
-  uploadBtn.addEventListener('keydown', function (e) {
-    if ((e.key === 'Enter' || e.key === ' ') && isActionAllowed()) {
-      e.preventDefault();
-      fileInput.click();
+      uploadBtn.addEventListener('keydown', function (e) {
+        if ((e.key === 'Enter' || e.key === ' ') && isActionAllowed()) {
+          e.preventDefault();
+          fileInput.click();
+        }
+      });
     }
-  });
-}
   }
 
   if (status === 'waiting') {

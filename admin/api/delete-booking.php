@@ -44,12 +44,45 @@ if ($bookingId <= 0) {
 }
 
 try {
+    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     $pdo->exec('SET search_path TO sooma_wellness, public');
+    $pdo->beginTransaction();
+
+    $stInfo = $pdo->prepare("
+        select b.schedule_id,
+               coalesce(cs.class_type, b.class_type, '') as class_type
+          from sooma_wellness.bookings b
+          left join sooma_wellness.class_schedules cs on cs.schedule_id = b.schedule_id
+         where b.booking_id = :id
+           for update of b
+    ");
+    $stInfo->execute([':id' => $bookingId]);
+    $bookingRow = $stInfo->fetch(PDO::FETCH_ASSOC);
+
+    $pdo->prepare("DELETE FROM sooma_wellness.booking_attendees WHERE booking_id = :id")
+        ->execute([':id' => $bookingId]);
+
     $stmt = $pdo->prepare("DELETE FROM sooma_wellness.bookings WHERE booking_id = :id");
     $stmt->execute([':id' => $bookingId]);
+    $deleted = ($stmt->rowCount() === 1);
 
-    echo json_encode(['success' => $stmt->rowCount() === 1]);
+    if ($deleted && $bookingRow && strcasecmp((string) $bookingRow['class_type'], 'Private') === 0 && !empty($bookingRow['schedule_id'])) {
+        $pdo->prepare("
+            DELETE FROM sooma_wellness.class_schedules
+             WHERE schedule_id = :sid
+               AND lower(coalesce(class_type, '')) = 'private'
+               AND not exists (
+                   select 1 from sooma_wellness.bookings where schedule_id = :sid
+               )
+        ")->execute([':sid' => (int) $bookingRow['schedule_id']]);
+    }
+
+    $pdo->commit();
+    echo json_encode(['success' => $deleted]);
 } catch (Throwable $ex) {
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
     error_log('[delete-booking] ' . $ex->getMessage());
     http_response_code(500);
     echo json_encode(['success' => false, 'message' => 'Failed to delete booking.']);

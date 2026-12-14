@@ -111,12 +111,13 @@ try {
 
         $stReq = $pdo->prepare("
             select rc.*,
+                   to_jsonb(rc) as rc_json,
                    c.user_id,
                    u.name as user_name,
                    u.email as user_email,
-                   coalesce(to_jsonb(u)->>'phone', '') as user_phone,
+                   coalesce(u.phone_number, '') as user_phone,
                    mc.class_name,
-                   coalesce(to_jsonb(mc)->>'level', 'All Level') as class_level
+                   coalesce(to_jsonb(mc)->>'level', 'Beginner') as class_level
               from sooma_wellness.request_classes rc
               join sooma_wellness.customers c on c.customer_id = rc.customer_id
               join sooma_wellness.users u on u.user_id = c.user_id
@@ -180,7 +181,12 @@ try {
             ]);
         }
 
-        $coachRaw = trim((string) ($req['preferred_coach'] ?? ''));
+        $startDt   = new DateTimeImmutable($req['preferred_date'] . ' ' . $req['preferred_time'], $studioTz);
+        $endDt     = $startDt->modify('+1 hour');
+        $startTime = $startDt->format('H:i:s');
+        $endTime   = $endDt->format('H:i:s');
+
+        $coachRaw   = trim((string) ($req['preferred_coach'] ?? ''));
         $coachClean = trim((string) preg_replace('/^coach\s+/i', '', $coachRaw));
         $instructorId = null;
 
@@ -189,10 +195,10 @@ try {
                 select inst.instructor_id
                   from sooma_wellness.instructors inst
                   join sooma_wellness.users u on u.user_id = inst.user_id
-                 where lower(trim(u.name)) = lower(:cname)
+                 where lower(trim(u.name)) in (lower(:raw_name), lower(:cname))
                  limit 1
             ");
-            $stInst->execute([':cname' => $coachClean]);
+            $stInst->execute([':raw_name' => $coachRaw, ':cname' => $coachClean]);
             $foundInst = $stInst->fetchColumn();
             if ($foundInst !== false) {
                 $instructorId = (int) $foundInst;
@@ -200,13 +206,120 @@ try {
         }
 
         if ($instructorId === null) {
-            $instructorId = (int) $pdo->query("
-                select instructor_id
-                  from sooma_wellness.instructors
-                 order by instructor_id asc
+            $normClass = strtolower(trim((string) preg_replace('/^(private|regular)\s+/i', '', (string) $req['class_name'])));
+            $isYoga    = str_contains($normClass, 'yoga');
+            $isPilates = str_contains($normClass, 'pilates') || str_contains($normClass, 'reformer');
+
+            $stAutoCoach = $pdo->prepare("
+                select i.instructor_id
+                  from sooma_wellness.instructors i
+                  join sooma_wellness.users u on u.user_id = i.user_id
+                 where not exists (
+                     select 1
+                       from sooma_wellness.class_schedules cs_busy
+                      where cs_busy.instructor_id = i.instructor_id
+                        and cs_busy.schedule_date = cast(:sdate as date)
+                        and cs_busy.start_time < cast(:etime as time)
+                        and cs_busy.end_time > cast(:stime as time)
+                 )
+                 order by
+                       case
+                           when (:is_pilates = true and lower(coalesce(i.specialization, '')) ~ '(pilates|reformer)') then 0
+                           when (:is_yoga = true and lower(coalesce(i.specialization, '')) like '%yoga%') then 0
+                           else 1
+                       end asc,
+                       i.instructor_id asc
                  limit 1
-            ")->fetchColumn();
+            ");
+            $stAutoCoach->execute([
+                ':is_pilates' => $isPilates ? 'true' : 'false',
+                ':is_yoga'    => $isYoga ? 'true' : 'false',
+                ':sdate'      => $startDt->format('Y-m-d'),
+                ':stime'      => $startTime,
+                ':etime'      => $endTime,
+            ]);
+            $foundAuto    = $stAutoCoach->fetchColumn();
+            $instructorId = $foundAuto !== false
+                ? (int) $foundAuto
+                : (int) $pdo->query('select instructor_id from sooma_wellness.instructors order by instructor_id asc limit 1')->fetchColumn();
         }
+
+        $rcMeta        = json_decode((string) ($req['rc_json'] ?? '{}'), true) ?: [];
+        $reqPayChoice  = strtolower(trim((string) ($rcMeta['payment_type_choice'] ?? $rcMeta['payment_type'] ?? $rcMeta['payment_method'] ?? '')));
+        $reqUserPkgId  = !empty($rcMeta['user_package_id']) ? (int) $rcMeta['user_package_id'] : 0;
+        $reqPackageId  = !empty($rcMeta['package_id']) ? (int) $rcMeta['package_id'] : 0;
+        $activePackage = null;
+
+        if ($reqPayChoice === 'package' || $reqUserPkgId > 0 || $reqPackageId > 0) {
+            if ($reqUserPkgId > 0) {
+                $stPkg = $pdo->prepare("
+                    select up.user_package_id,
+                           up.remaining_sessions,
+                           p.package_name
+                      from sooma_wellness.user_packages up
+                      join sooma_wellness.packages p on p.package_id = up.package_id
+                      left join sooma_wellness.payments pay on pay.payment_id = up.payment_id
+                     where up.user_package_id = :upid
+                       and up.customer_id = :cid
+                       and up.remaining_sessions > 0
+                       and up.expired_at > clock_timestamp()
+                       and (up.payment_id is null or lower(coalesce(pay.verification_status, 'verified')) in ('verified', 'paid', 'settled'))
+                     for update of up
+                ");
+                $stPkg->execute([
+                    ':upid' => $reqUserPkgId,
+                    ':cid'  => (int) $req['customer_id'],
+                ]);
+                $activePackage = $stPkg->fetch(PDO::FETCH_ASSOC) ?: null;
+            } elseif ($reqPackageId > 0) {
+                $stPkg = $pdo->prepare("
+                    select up.user_package_id,
+                           up.remaining_sessions,
+                           p.package_name
+                      from sooma_wellness.user_packages up
+                      join sooma_wellness.packages p on p.package_id = up.package_id
+                      left join sooma_wellness.payments pay on pay.payment_id = up.payment_id
+                     where up.package_id = :pkgid
+                       and up.customer_id = :cid
+                       and up.remaining_sessions > 0
+                       and up.expired_at > clock_timestamp()
+                       and (up.payment_id is null or lower(coalesce(pay.verification_status, 'verified')) in ('verified', 'paid', 'settled'))
+                     order by up.purchased_at asc, up.user_package_id asc
+                     limit 1
+                     for update of up
+                ");
+                $stPkg->execute([
+                    ':pkgid' => $reqPackageId,
+                    ':cid'   => (int) $req['customer_id'],
+                ]);
+                $activePackage = $stPkg->fetch(PDO::FETCH_ASSOC) ?: null;
+            } else {
+                $stPkg = $pdo->prepare("
+                    select up.user_package_id,
+                           up.remaining_sessions,
+                           p.package_name
+                      from sooma_wellness.user_packages up
+                      join sooma_wellness.packages p on p.package_id = up.package_id
+                      left join sooma_wellness.payments pay on pay.payment_id = up.payment_id
+                     where up.customer_id = :cid
+                       and (p.class_id = :class_id or p.class_id is null)
+                       and lower(coalesce(p.package_name, '') || ' ' || coalesce(to_jsonb(p)->>'class_type', '') || ' ' || coalesce(to_jsonb(p)->>'package_type', '')) like '%private%'
+                       and up.remaining_sessions > 0
+                       and up.expired_at > clock_timestamp()
+                       and (up.payment_id is null or lower(coalesce(pay.verification_status, 'verified')) in ('verified', 'paid', 'settled'))
+                     order by up.purchased_at asc, up.user_package_id asc
+                     limit 1
+                     for update of up
+                ");
+                $stPkg->execute([
+                    ':cid'      => (int) $req['customer_id'],
+                    ':class_id' => (int) $req['class_id'],
+                ]);
+                $activePackage = $stPkg->fetch(PDO::FETCH_ASSOC) ?: null;
+            }
+        }
+
+        $isPaidWithPackage = ($activePackage !== null);
 
         $attendees = [];
         if (!empty($req['attendees_data'])) {
@@ -217,17 +330,14 @@ try {
         }
         if (empty($attendees)) {
             $attendees[] = [
-                'name'         => (string) $req['user_name'],
-                'phone'        => (string) ($req['user_phone'] ?: '-'),
-                'email'        => (string) $req['user_email'],
-                'medical'      => (string) ($req['medical_notes'] ?? ''),
-                'not_pregnant' => true,
+                'name'    => (string) $req['user_name'],
+                'phone'   => (string) ($req['user_phone'] ?: '-'),
+                'email'   => (string) $req['user_email'],
+                'medical' => (string) ($req['medical_notes'] ?? ''),
             ];
         }
 
         $slotCount = max(1, (int) ($req['attendee_count'] ?? count($attendees)));
-        $startDt   = new DateTime($req['preferred_date'] . ' ' . $req['preferred_time']);
-        $endDt     = (clone $startDt)->modify('+1 hour');
 
         $resolvedLevel = trim((string) ($req['level'] ?? ''));
         if ($resolvedLevel === '') {
@@ -240,8 +350,8 @@ try {
             ':class_id' => (int) $req['class_id'],
             ':inst_id'  => $instructorId,
             ':sdate'    => $startDt->format('Y-m-d'),
-            ':stime'    => $startDt->format('H:i:s'),
-            ':etime'    => $endDt->format('H:i:s'),
+            ':stime'    => $startTime,
+            ':etime'    => $endTime,
             ':slots'    => $slotCount,
         ];
 
@@ -264,17 +374,43 @@ try {
         $insSched->execute($sArgs);
         $scheduleId = (int) $insSched->fetchColumn();
 
+        $paymentChoice = $isPaidWithPackage ? 'package' : 'dropin';
+        $bookingStatus = $isPaidWithPackage ? 'confirmed' : 'waiting_payment';
+
+        if ($isPaidWithPackage) {
+            $pdo->prepare("
+                update sooma_wellness.user_packages
+                   set remaining_sessions = remaining_sessions - 1
+                 where user_package_id = :upid
+            ")->execute([':upid' => (int) $activePackage['user_package_id']]);
+        }
+
         $bCols = ['customer_id', 'schedule_id', 'payment_type_choice', 'booking_status'];
-        $bVals = [':cid', ':sid', "'dropin'", "'waiting_payment'"];
+        $bVals = [':cid', ':sid', ':pchoice', ':bstatus'];
         $bArgs = [
-            ':cid' => (int) $req['customer_id'],
-            ':sid' => $scheduleId,
+            ':cid'     => (int) $req['customer_id'],
+            ':sid'     => $scheduleId,
+            ':pchoice' => $paymentChoice,
+            ':bstatus' => $bookingStatus,
         ];
 
+        if ($isPaidWithPackage && isset($bookCols['user_package_id'])) {
+            $bCols[] = 'user_package_id';
+            $bVals[] = ':upid';
+            $bArgs[':upid'] = (int) $activePackage['user_package_id'];
+        }
         if (isset($bookCols['class_type'])) {
             $bCols[] = 'class_type';
             $bVals[] = ':bctype';
             $bArgs[':bctype'] = 'Private';
+        }
+        if (isset($bookCols['booked_at'])) {
+            $bCols[] = 'booked_at';
+            $bVals[] = 'clock_timestamp()';
+        }
+        if (!$isPaidWithPackage && isset($bookCols['expires_at'])) {
+            $bCols[] = 'expires_at';
+            $bVals[] = "clock_timestamp() + interval '30 minutes'";
         }
 
         $insBook = $pdo->prepare(sprintf(
@@ -321,7 +457,7 @@ try {
             $medVal = trim((string) ($att['medical'] ?? ''));
             $insAtt->bindValue(':bid', $bookingId, PDO::PARAM_INT);
             $insAtt->bindValue(':name', trim((string) ($att['name'] ?? $req['user_name'])));
-            $insAtt->bindValue(':phone', trim((string) ($att['phone'] ?? '-')));
+            $insAtt->bindValue(':phone', trim((string) ($att['phone'] ?? ($req['user_phone'] ?: '-'))));
             $insAtt->bindValue(':email', trim((string) ($att['email'] ?? $req['user_email'])));
             $insAtt->bindValue(':med', $medVal !== '' ? $medVal : null, $medVal !== '' ? PDO::PARAM_STR : PDO::PARAM_NULL);
 
@@ -360,16 +496,30 @@ try {
         $pdo->commit();
         sendJson(200, [
             'success'      => true,
+            'status'       => $bookingStatus,
+            'payment_type' => $paymentChoice,
+            'package_name' => $isPaidWithPackage ? (string) $activePackage['package_name'] : null,
             'booking_id'   => $bookingId,
             'booking_code' => $bookingCode,
             'level'        => $resolvedLevel,
-            'message'      => 'Private request approved. Customer can now proceed with payment.',
+            'message'      => $isPaidWithPackage
+                ? 'Private request approved and automatically confirmed via Package Plan.'
+                : 'Private request approved. Customer can now proceed with payment.',
         ]);
     }
 
     if (!ctype_digit($rawId)) {
         sendJson(422, ['success' => false, 'message' => 'Invalid booking ID.']);
     }
+
+    try {
+        $pdo->exec('alter table sooma_wellness.payments add column if not exists rejection_reason text');
+        $pdo->exec('alter table sooma_wellness.payments add column if not exists admin_note text');
+    } catch (Throwable $ddlEx) {
+    }
+
+    $payCols  = getTableColumns($pdo, 'sooma_wellness', 'payments');
+    $bookCols = getTableColumns($pdo, 'sooma_wellness', 'bookings');
 
     $bookingId = (int) $rawId;
     $pdo->beginTransaction();
@@ -393,20 +543,22 @@ try {
     if ($status === 'confirmed') {
         $pdo->prepare("
             update sooma_wellness.bookings
-               set booking_status = 'confirmed',
-                   updated_at = clock_timestamp()
+               set booking_status = 'confirmed'
              where booking_id = :bid
         ")->execute([':bid' => $bookingId]);
 
         if ($paymentId !== null) {
-            $pdo->prepare("
-                update sooma_wellness.payments
-                   set verification_status = 'verified',
-                       rejection_reason = null,
-                       verified_at = clock_timestamp(),
-                       admin_note = coalesce(nullif(:note, ''), admin_note)
-                 where payment_id = :pid
-            ")->execute([':note' => $note, ':pid' => $paymentId]);
+            $paySet = ["verification_status = 'verified'", "verified_at = clock_timestamp()"];
+            if (isset($payCols['rejection_reason'])) {
+                $paySet[] = 'rejection_reason = null';
+            }
+            if (isset($payCols['admin_note'])) {
+                $paySet[] = 'admin_note = null';
+            }
+            $pdo->prepare(sprintf(
+                'update sooma_wellness.payments set %s where payment_id = :pid',
+                implode(', ', $paySet)
+            ))->execute([':pid' => $paymentId]);
         }
 
         $pdo->commit();
@@ -419,50 +571,65 @@ try {
 
     $reasonLabel = $allowedReasons[$reasonKey] ?? $rawReason;
     $finalNote   = $note !== '' ? ($reasonLabel . ' - ' . $note) : $reasonLabel;
+    $canReupload = in_array($reasonKey, ['wrong_receipt', 'insufficient_funds'], true);
 
-    $pdo->prepare("
-        update sooma_wellness.bookings
-           set booking_status = 'payment_rejected',
-               updated_at = clock_timestamp()
-         where booking_id = :bid
-    ")->execute([':bid' => $bookingId]);
+    $bookSet = ["booking_status = 'payment_rejected'"];
+    if (isset($bookCols['updated_at'])) {
+        $bookSet[] = 'updated_at = clock_timestamp()';
+    }
+    if ($canReupload && isset($bookCols['expires_at'])) {
+        $bookSet[] = "expires_at = greatest(coalesce(expires_at, clock_timestamp()), clock_timestamp() + interval '30 minutes')";
+    }
+
+    $pdo->prepare(sprintf(
+        'update sooma_wellness.bookings set %s where booking_id = :bid',
+        implode(', ', $bookSet)
+    ))->execute([':bid' => $bookingId]);
 
     if ($paymentId !== null) {
-        $pdo->prepare("
-            update sooma_wellness.payments
-               set verification_status = 'rejected',
-                   rejection_reason = :rkey,
-                   admin_note = :note
-             where payment_id = :pid
-        ")->execute([
-            ':rkey' => $reasonKey,
-            ':note' => $finalNote,
-            ':pid'  => $paymentId,
-        ]);
+        $paySet  = ["verification_status = 'rejected'"];
+        $payArgs = [':pid' => $paymentId];
+
+        if (isset($payCols['rejection_reason'])) {
+            $paySet[]          = 'rejection_reason = :reason';
+            $payArgs[':reason'] = $reasonKey;
+        }
+        if (isset($payCols['admin_note'])) {
+            $paySet[]        = 'admin_note = :note';
+            $payArgs[':note'] = $finalNote;
+        }
+        if (isset($payCols['verified_at'])) {
+            $paySet[] = 'verified_at = clock_timestamp()';
+        }
+
+        $pdo->prepare(sprintf(
+            'update sooma_wellness.payments set %s where payment_id = :pid',
+            implode(', ', $paySet)
+        ))->execute($payArgs);
     } else {
-        $insPay = $pdo->prepare("
-            insert into sooma_wellness.payments (
-                gross_amount,
-                payment_method,
-                verification_status,
-                rejection_reason,
-                admin_note,
-                uploaded_at
-            ) values (
-                0,
-                'qris',
-                'rejected',
-                :rkey,
-                :note,
-                clock_timestamp()
-            )
-            returning payment_id
-        ");
-        $insPay->execute([
-            ':rkey' => $reasonKey,
-            ':note' => $finalNote,
-        ]);
+        $insCols = ['gross_amount', 'payment_method', 'verification_status', 'uploaded_at'];
+        $insVals = ['0', "'qris'", "'rejected'", 'clock_timestamp()'];
+        $insArgs = [];
+
+        if (isset($payCols['rejection_reason'])) {
+            $insCols[]          = 'rejection_reason';
+            $insVals[]          = ':reason';
+            $insArgs[':reason'] = $reasonKey;
+        }
+        if (isset($payCols['admin_note'])) {
+            $insCols[]        = 'admin_note';
+            $insVals[]        = ':note';
+            $insArgs[':note'] = $finalNote;
+        }
+
+        $insPay = $pdo->prepare(sprintf(
+            'insert into sooma_wellness.payments (%s) values (%s) returning payment_id',
+            implode(', ', $insCols),
+            implode(', ', $insVals)
+        ));
+        $insPay->execute($insArgs);
         $newPaymentId = (int) $insPay->fetchColumn();
+
         $pdo->prepare("
             update sooma_wellness.bookings
                set payment_id = :pid
@@ -477,7 +644,7 @@ try {
         'status'           => 'payment_rejected',
         'rejection_reason' => $reasonKey,
         'retry_url'        => 'payment.php?id=' . $bookingId,
-        'can_reupload'     => ($reasonKey === 'insufficient_funds'),
+        'can_reupload'     => $canReupload,
         'message'          => ($reasonKey === 'wrong_receipt')
             ? 'Upload payment receipt yang bener'
             : $finalNote,

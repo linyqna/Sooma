@@ -412,14 +412,26 @@ body.admin-page {
     filter: brightness(.95);
 }
 
-.schedule-event.is-past-due {
-    outline: 2px solid #b91c1c;
-    outline-offset: -2px;
+.calendar-body .schedule-event.is-temporary {
+    position: absolute;
+    background-color: var(--coach-color, #A3B2A1);
+    background: color-mix(in srgb, var(--coach-color, #A3B2A1) 48%, #ffffff);
+    color: #2b2623;
 }
 
-.schedule-event.is-past-due small {
-    color: #7f1d1d;
-    font-weight: 700;
+.calendar-body .schedule-event.is-temporary::after {
+    content: "";
+    position: absolute;
+    inset: 4px;
+    border: 1.5px dashed rgba(255, 255, 255, 0.9);
+    border-radius: 4px;
+    pointer-events: none;
+}
+
+.schedule-event.is-temporary small {
+    color: #3f3833;
+    font-weight: 600;
+    font-style: italic;
 }
 
 .schedule-event .event-title {

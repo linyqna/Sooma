@@ -10,9 +10,193 @@ function jsonResponse(bool $success, string $message, array $data = [], int $sta
     echo json_encode([
         'success' => $success,
         'message' => $message,
-        'data' => $data
+        'data'    => $data
     ]);
     exit;
+}
+
+/**
+ * Menghapus otomatis booking Private yang melewati batas waktu pembayaran
+ * beserta jadwalnya di class_schedules agar langsung hilang dari kalender.
+ */
+function cleanupExpiredPrivateBookings(PDO $pdo): void
+{
+    $hasPaymentsTable = (bool) $pdo->query("SELECT to_regclass('sooma_wellness.payments')")->fetchColumn();
+    $hasRequestClassesTable = (bool) $pdo->query("SELECT to_regclass('sooma_wellness.request_classes')")->fetchColumn();
+
+    $paymentOverdueSubquery = $hasPaymentsTable
+        ? "EXISTS (
+            SELECT 1
+            FROM payments p
+            WHERE p.payment_id = b.payment_id
+              AND (
+                  LOWER(COALESCE(p.verification_status, to_jsonb(p)->>'payment_status', to_jsonb(p)->>'status', '')) IN ('overdue', 'past_due', 'expired')
+                  OR (
+                      LOWER(COALESCE(p.verification_status, to_jsonb(p)->>'payment_status', to_jsonb(p)->>'status', '')) NOT IN ('paid', 'verified', 'settled', 'pending')
+                      AND NULLIF(COALESCE(
+                          to_jsonb(p)->>'payment_deadline',
+                          to_jsonb(p)->>'due_date',
+                          to_jsonb(p)->>'due_at',
+                          to_jsonb(p)->>'expired_at',
+                          to_jsonb(p)->>'expires_at',
+                          ''
+                      ), '')::timestamptz < NOW()
+                  )
+              )
+        )"
+        : "FALSE";
+
+    $hasPendingProofSubquery = $hasPaymentsTable
+        ? "EXISTS (
+            SELECT 1
+            FROM payments p
+            WHERE p.payment_id = b.payment_id
+              AND LOWER(COALESCE(p.verification_status, to_jsonb(p)->>'payment_status', to_jsonb(p)->>'status', '')) IN ('pending', 'verified', 'paid', 'settled')
+        )"
+        : "FALSE";
+
+    $pdo->beginTransaction();
+
+    try {
+        $stExpired = $pdo->query("
+            SELECT
+                b.booking_id,
+                b.payment_id,
+                COALESCE(b.reschedule_schedule_id, b.schedule_id) AS target_schedule_id,
+                cs.class_id,
+                cs.schedule_date,
+                cs.start_time
+            FROM bookings b
+            JOIN class_schedules cs
+              ON cs.schedule_id = COALESCE(b.reschedule_schedule_id, b.schedule_id)
+            WHERE LOWER(COALESCE(cs.class_type, to_jsonb(b)->>'class_type', '')) LIKE '%private%'
+              AND LOWER(COALESCE(b.booking_status, '')) NOT IN ('paid', 'confirmed', 'completed')
+              AND LOWER(COALESCE(to_jsonb(b)->>'payment_status', '')) NOT IN ('paid', 'verified', 'settled')
+              AND NOT {$hasPendingProofSubquery}
+              AND (
+                  LOWER(COALESCE(b.booking_status, '')) IN ('past_due', 'overdue', 'expired')
+                  OR LOWER(COALESCE(to_jsonb(b)->>'payment_status', '')) IN ('past_due', 'overdue', 'expired')
+                  OR (
+                      LOWER(COALESCE(b.booking_status, '')) IN ('unpaid', 'pending', 'waiting_payment', 'payment_rejected')
+                      AND (
+                          NULLIF(COALESCE(
+                              to_jsonb(b)->>'expires_at',
+                              to_jsonb(b)->>'payment_deadline',
+                              to_jsonb(b)->>'due_date',
+                              to_jsonb(b)->>'due_at',
+                              to_jsonb(b)->>'expired_at',
+                              ''
+                          ), '')::timestamptz < NOW()
+                          OR (
+                              NULLIF(COALESCE(
+                                  to_jsonb(b)->>'expires_at',
+                                  to_jsonb(b)->>'payment_deadline',
+                                  to_jsonb(b)->>'due_date',
+                                  to_jsonb(b)->>'due_at',
+                                  to_jsonb(b)->>'expired_at',
+                                  ''
+                              ), '') IS NULL
+                              AND NULLIF(COALESCE(to_jsonb(b)->>'created_at', ''), '') IS NOT NULL
+                              AND (to_jsonb(b)->>'created_at')::timestamptz <= NOW() - INTERVAL '24 hours'
+                          )
+                          OR {$paymentOverdueSubquery}
+                      )
+                  )
+              )
+            FOR UPDATE OF b
+        ");
+
+        $expiredRows = $stExpired->fetchAll(PDO::FETCH_ASSOC);
+
+        if (!empty($expiredRows)) {
+            $reqCols = [];
+            if ($hasRequestClassesTable) {
+                $colStmt = $pdo->query("
+                    SELECT column_name
+                    FROM information_schema.columns
+                    WHERE table_schema = 'sooma_wellness'
+                      AND table_name = 'request_classes'
+                ");
+                $reqCols = array_flip($colStmt->fetchAll(PDO::FETCH_COLUMN));
+            }
+
+            $delAttendees = $pdo->prepare("DELETE FROM booking_attendees WHERE booking_id = :bid");
+            $delBooking   = $pdo->prepare("DELETE FROM bookings WHERE booking_id = :bid");
+            $delPayment   = $hasPaymentsTable
+                ? $pdo->prepare("
+                    DELETE FROM payments
+                    WHERE payment_id = :pid
+                      AND NOT EXISTS (
+                          SELECT 1 FROM bookings WHERE payment_id = :pid
+                      )
+                ")
+                : null;
+
+            $delSchedule = $pdo->prepare("
+                DELETE FROM class_schedules cs
+                WHERE cs.schedule_id = :sid
+                  AND LOWER(COALESCE(cs.class_type, '')) LIKE '%private%'
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM bookings b2
+                      WHERE COALESCE(b2.reschedule_schedule_id, b2.schedule_id) = cs.schedule_id
+                  )
+            ");
+
+            foreach ($expiredRows as $row) {
+                $bid = (int) $row['booking_id'];
+                $sid = (int) $row['target_schedule_id'];
+                $pid = !empty($row['payment_id']) ? (int) $row['payment_id'] : null;
+
+                if ($hasRequestClassesTable) {
+                    if (isset($reqCols['booking_id'])) {
+                        $pdo->prepare("
+                            UPDATE request_classes
+                            SET status = 'expired'
+                            WHERE booking_id = :bid
+                              AND LOWER(COALESCE(status, '')) = 'approved'
+                        ")->execute([':bid' => $bid]);
+                    } elseif (isset($reqCols['schedule_id'])) {
+                        $pdo->prepare("
+                            UPDATE request_classes
+                            SET status = 'expired'
+                            WHERE schedule_id = :sid
+                              AND LOWER(COALESCE(status, '')) = 'approved'
+                        ")->execute([':sid' => $sid]);
+                    } else {
+                        $pdo->prepare("
+                            UPDATE request_classes
+                            SET status = 'expired'
+                            WHERE class_id = :cid
+                              AND preferred_date = :sdate
+                              AND preferred_time = :stime
+                              AND LOWER(COALESCE(status, '')) = 'approved'
+                        ")->execute([
+                            ':cid'   => (int) $row['class_id'],
+                            ':sdate' => $row['schedule_date'],
+                            ':stime' => $row['start_time'],
+                        ]);
+                    }
+                }
+
+                $delAttendees->execute([':bid' => $bid]);
+                $delBooking->execute([':bid' => $bid]);
+
+                if ($delPayment !== null && $pid !== null) {
+                    $delPayment->execute([':pid' => $pid]);
+                }
+
+                $delSchedule->execute([':sid' => $sid]);
+            }
+        }
+
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('[cleanup-expired-private] ' . $e->getMessage());
+    }
 }
 
 $isAdminSession = isset($_SESSION['user_id'])
@@ -21,90 +205,18 @@ $isAdminSession = isset($_SESSION['user_id'])
 try {
     $pdo->exec("SET search_path TO sooma_wellness, public");
 
+    cleanupExpiredPrivateBookings($pdo);
+
     if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         $isPublicTimetable = (($_GET['public'] ?? '') === '1');
 
         if (!$isPublicTimetable && !$isAdminSession) {
             jsonResponse(false, 'Forbidden. Admin access is required.', ['reason' => 'admin_required'], 403);
         }
+
         $whereClause = $isPublicTimetable
             ? "WHERE LOWER(COALESCE(cs.class_type, 'regular')) NOT LIKE '%private%'"
             : '';
-
-        $hasPaymentsTable = (bool) $pdo->query("SELECT to_regclass('sooma_wellness.payments')")->fetchColumn();
-        $hasRequestClassesTable = (bool) $pdo->query("SELECT to_regclass('sooma_wellness.request_classes')")->fetchColumn();
-
-        $paymentOverdueSubquery = $hasPaymentsTable
-            ? "EXISTS (
-                SELECT 1
-                FROM payments p
-                WHERE p.payment_id = bookings.payment_id
-                  AND (
-                      LOWER(COALESCE(p.verification_status, to_jsonb(p)->>'payment_status', to_jsonb(p)->>'status', '')) IN ('overdue', 'past_due', 'expired')
-                      OR (
-                          LOWER(COALESCE(p.verification_status, to_jsonb(p)->>'payment_status', to_jsonb(p)->>'status', '')) NOT IN ('paid', 'verified', 'settled')
-                          AND NULLIF(COALESCE(
-                              to_jsonb(p)->>'payment_deadline',
-                              to_jsonb(p)->>'due_date',
-                              to_jsonb(p)->>'due_at',
-                              to_jsonb(p)->>'expired_at',
-                              to_jsonb(p)->>'expires_at',
-                              ''
-                          ), '')::timestamptz < NOW()
-                      )
-                  )
-            )"
-            : "FALSE";
-
-        $requestPastDueJoin = $hasRequestClassesTable
-            ? "LEFT JOIN (
-                SELECT
-                    preferred_date,
-                    preferred_time,
-                    class_id,
-                    COUNT(*) FILTER (
-                        WHERE LOWER(COALESCE(status, '')) IN ('past_due', 'overdue', 'expired')
-                           OR (
-                               LOWER(COALESCE(status, '')) IN ('approved', 'waiting_payment', 'unpaid')
-                               AND NULLIF(COALESCE(
-                                   to_jsonb(request_classes)->>'payment_deadline',
-                                   to_jsonb(request_classes)->>'due_at',
-                                   to_jsonb(request_classes)->>'expires_at',
-                                   ''
-                               ), '')::timestamptz < NOW()
-                           )
-                    ) AS req_past_due_count
-                FROM request_classes
-                GROUP BY preferred_date, preferred_time, class_id
-            ) rc ON LOWER(COALESCE(cs.class_type, '')) LIKE '%private%'
-                AND rc.preferred_date = cs.schedule_date
-                AND rc.preferred_time = cs.start_time
-                AND rc.class_id = cs.class_id"
-            : "";
-
-        $reqPastDueSelect = $hasRequestClassesTable
-            ? "COALESCE(rc.req_past_due_count, 0) AS req_past_due_count"
-            : "0 AS req_past_due_count";
-
-        $isPastDueCondition = "COALESCE((
-            LOWER(COALESCE(booking_status, '')) IN ('past_due', 'overdue', 'expired')
-            OR LOWER(COALESCE(to_jsonb(bookings)->>'payment_status', '')) IN ('past_due', 'overdue', 'expired')
-            OR (
-                LOWER(COALESCE(booking_status, '')) IN ('unpaid', 'pending', 'waiting_payment')
-                AND LOWER(COALESCE(to_jsonb(bookings)->>'payment_status', '')) NOT IN ('paid', 'verified', 'settled')
-                AND (
-                    NULLIF(COALESCE(
-                        to_jsonb(bookings)->>'expires_at',
-                        to_jsonb(bookings)->>'payment_deadline',
-                        to_jsonb(bookings)->>'due_date',
-                        to_jsonb(bookings)->>'due_at',
-                        to_jsonb(bookings)->>'expired_at',
-                        ''
-                    ), '')::timestamptz < NOW()
-                    OR {$paymentOverdueSubquery}
-                )
-            )
-        ), FALSE)";
 
         $sql = "SELECT
                     cs.schedule_id,
@@ -121,9 +233,7 @@ try {
                     cs.member_slot,
                     COALESCE(b.booked_count, 0) AS booked_count,
                     COALESCE(b.paid_count, 0) AS paid_count,
-                    COALESCE(b.unpaid_count, 0) AS unpaid_count,
-                    COALESCE(b.past_due_count, 0) AS past_due_count,
-                    {$reqPastDueSelect}
+                    COALESCE(b.unpaid_count, 0) AS unpaid_count
                 FROM class_schedules cs
                 JOIN master_classes mc ON cs.class_id = mc.class_id
                 JOIN instructors i ON cs.instructor_id = i.instructor_id
@@ -133,29 +243,24 @@ try {
                         COALESCE(bookings.reschedule_schedule_id, bookings.schedule_id) AS schedule_id,
                         COALESCE(SUM(COALESCE(att.qty, 1)) FILTER (
                             WHERE LOWER(COALESCE(bookings.booking_status, '')) NOT IN ('cancelled', 'rejected', 'expired', 'past_due', 'overdue')
-                              AND NOT {$isPastDueCondition}
                         ), 0) AS booked_count,
                         COALESCE(SUM(COALESCE(att.qty, 1)) FILTER (
                             WHERE LOWER(COALESCE(bookings.booking_status, '')) IN ('paid', 'confirmed', 'completed')
                                OR LOWER(COALESCE(to_jsonb(bookings)->>'payment_status', '')) IN ('paid', 'verified', 'settled')
                         ), 0) AS paid_count,
                         COALESCE(SUM(COALESCE(att.qty, 1)) FILTER (
-                            WHERE LOWER(COALESCE(bookings.booking_status, '')) IN ('unpaid', 'pending', 'waiting_payment')
-                              AND NOT {$isPastDueCondition}
-                        ), 0) AS unpaid_count,
-                        COALESCE(SUM(COALESCE(att.qty, 1)) FILTER (
-                            WHERE {$isPastDueCondition}
-                        ), 0) AS past_due_count
+                            WHERE LOWER(COALESCE(bookings.booking_status, '')) IN ('unpaid', 'pending', 'waiting_payment', 'pending_verification', 'payment_rejected')
+                              AND LOWER(COALESCE(to_jsonb(bookings)->>'payment_status', '')) NOT IN ('paid', 'verified', 'settled')
+                        ), 0) AS unpaid_count
                     FROM bookings
                     LEFT JOIN (
                         SELECT booking_id, GREATEST(COUNT(attendee_id), 1) AS qty
                         FROM booking_attendees
                         GROUP BY booking_id
                     ) att ON att.booking_id = bookings.booking_id
-                    WHERE LOWER(COALESCE(bookings.booking_status, '')) NOT IN ('cancelled', 'rejected')
+                    WHERE LOWER(COALESCE(bookings.booking_status, '')) NOT IN ('cancelled', 'rejected', 'expired', 'past_due', 'overdue')
                     GROUP BY COALESCE(bookings.reschedule_schedule_id, bookings.schedule_id)
                 ) b ON cs.schedule_id = b.schedule_id
-                {$requestPastDueJoin}
                 {$whereClause}
                 ORDER BY cs.schedule_date ASC, cs.start_time ASC";
 
@@ -166,30 +271,28 @@ try {
             $shortClass = stripos($row['class_name'], 'yoga') !== false ? 'Yoga' : 'Pilates';
             $isPrivate = stripos((string) $row['class_type'], 'private') !== false;
             $paidCount = (int) $row['paid_count'];
-            $pastDueCount = (int) $row['past_due_count'];
-            $reqPastDueCount = (int) $row['req_past_due_count'];
-            $totalPastDue = max($pastDueCount, $reqPastDueCount);
-            $isPastDue = $isPrivate && $paidCount === 0 && $totalPastDue > 0;
+            $unpaidCount = (int) $row['unpaid_count'];
+            $isTemporaryBooked = $isPrivate && $paidCount === 0 && $unpaidCount > 0;
+            $displayBookedCount = $isPrivate ? $paidCount : (int) $row['booked_count'];
 
             return [
-                'scheduleId'   => (int) $row['schedule_id'],
-                'classId'      => (int) $row['class_id'],
-                'className'    => $row['class_name'],
-                'shortClass'   => $shortClass,
-                'classType'    => $row['class_type'],
-                'level'        => $row['level'],
-                'instructorId' => (int) $row['instructor_id'],
-                'instructor'   => $row['instructor_name'],
-                'date'         => $row['schedule_date'],
-                'startTime'    => substr((string) $row['start_time'], 0, 5),
-                'endTime'      => substr((string) $row['end_time'], 0, 5),
-                'price'        => (float) $row['price'],
-                'memberSlot'   => (int) $row['member_slot'],
-                'bookedCount'  => (int) $row['booked_count'],
-                'paidCount'    => $paidCount,
-                'unpaidCount'  => (int) $row['unpaid_count'],
-                'pastDueCount' => $totalPastDue,
-                'isPastDue'    => $isPastDue,
+                'scheduleId'        => (int) $row['schedule_id'],
+                'classId'           => (int) $row['class_id'],
+                'className'         => $row['class_name'],
+                'shortClass'        => $shortClass,
+                'classType'         => $row['class_type'],
+                'level'             => $row['level'],
+                'instructorId'      => (int) $row['instructor_id'],
+                'instructor'        => $row['instructor_name'],
+                'date'              => $row['schedule_date'],
+                'startTime'         => substr((string) $row['start_time'], 0, 5),
+                'endTime'           => substr((string) $row['end_time'], 0, 5),
+                'price'             => (float) $row['price'],
+                'memberSlot'        => (int) $row['member_slot'],
+                'bookedCount'       => $displayBookedCount,
+                'paidCount'         => $paidCount,
+                'unpaidCount'       => $unpaidCount,
+                'isTemporaryBooked' => $isTemporaryBooked,
             ];
         }, $schedules);
 
@@ -200,7 +303,6 @@ try {
         jsonResponse(false, 'Invalid request method.', [], 405);
     }
 
-    // Semua aksi tulis (create / update / delete) wajib admin + token CSRF valid.
     if (!$isAdminSession) {
         jsonResponse(false, 'Forbidden. Admin access is required.', ['reason' => 'admin_required'], 403);
     }
@@ -243,96 +345,33 @@ try {
             jsonResponse(false, 'Today\'s or past schedules cannot be deleted.', [], 409);
         }
 
-        $isPrivate = stripos(trim((string) ($schedule['class_type'] ?? '')), 'private') !== false;
-
         $activeBookingsStmt = $pdo->prepare("
-            SELECT *
+            SELECT COUNT(*)
             FROM bookings
             WHERE COALESCE(reschedule_schedule_id, schedule_id) = :schedule_id
               AND LOWER(COALESCE(booking_status, '')) NOT IN ('cancelled', 'expired', 'rejected')
         ");
         $activeBookingsStmt->execute([':schedule_id' => $scheduleId]);
-        $activeBookings = $activeBookingsStmt->fetchAll(PDO::FETCH_ASSOC);
 
-        if (!empty($activeBookings)) {
-            if (!$isPrivate) {
-                $pdo->rollBack();
-                jsonResponse(false, 'Cannot delete schedule because there are already participants booked.', [], 409);
-            }
+        if ((int) $activeBookingsStmt->fetchColumn() > 0) {
+            $pdo->rollBack();
+            jsonResponse(false, 'Cannot delete schedule because there are already participants booked.', [], 409);
+        }
 
-            $hasPaymentsTable = (bool) $pdo->query("SELECT to_regclass('sooma_wellness.payments')")->fetchColumn();
-            $paymentStmt = $hasPaymentsTable
-                ? $pdo->prepare("SELECT * FROM payments WHERE payment_id = :payment_id")
-                : null;
+        $inactiveBookingsStmt = $pdo->prepare("
+            SELECT booking_id
+            FROM bookings
+            WHERE COALESCE(reschedule_schedule_id, schedule_id) = :schedule_id
+        ");
+        $inactiveBookingsStmt->execute([':schedule_id' => $scheduleId]);
+        $inactiveBookingIds = $inactiveBookingsStmt->fetchAll(PDO::FETCH_COLUMN);
 
-            $allOverdue = true;
-
-            foreach ($activeBookings as $booking) {
-                $bookingStatus = strtolower(trim((string) ($booking['booking_status'] ?? '')));
-                $bookingPayStatus = strtolower(trim((string) ($booking['payment_status'] ?? '')));
-
-                $isBookingOverdue = in_array($bookingStatus, ['overdue', 'past_due', 'expired'], true)
-                    || in_array($bookingPayStatus, ['overdue', 'past_due'], true);
-
-                if (!$isBookingOverdue && !in_array($bookingPayStatus, ['paid', 'verified', 'settled'], true)) {
-                    foreach (['payment_deadline', 'due_date', 'due_at', 'expired_at', 'expires_at'] as $col) {
-                        if (!empty($booking[$col]) && strtotime((string) $booking[$col]) < time()) {
-                            $isBookingOverdue = true;
-                            break;
-                        }
-                    }
-                }
-
-                if (!$isBookingOverdue && $paymentStmt && !empty($booking['payment_id'])) {
-                    $paymentStmt->execute([':payment_id' => $booking['payment_id']]);
-                    $payments = $paymentStmt->fetchAll(PDO::FETCH_ASSOC);
-
-                    foreach ($payments as $pay) {
-                        $pStatus = strtolower(trim((string) ($pay['verification_status'] ?? $pay['payment_status'] ?? $pay['status'] ?? '')));
-                        if (in_array($pStatus, ['overdue', 'past_due'], true)) {
-                            $isBookingOverdue = true;
-                            break;
-                        }
-                        if (!in_array($pStatus, ['paid', 'verified', 'settled'], true)) {
-                            foreach (['payment_deadline', 'due_date', 'due_at', 'expired_at', 'expires_at'] as $col) {
-                                if (!empty($pay[$col]) && strtotime((string) $pay[$col]) < time()) {
-                                    $isBookingOverdue = true;
-                                    break 2;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (!$isBookingOverdue) {
-                    $allOverdue = false;
-                    break;
-                }
-            }
-
-            if (!$allOverdue) {
-                $pdo->rollBack();
-                jsonResponse(false, 'Cannot delete schedule because there are already participants booked.', [], 409);
-            }
-
-            $allBookingsStmt = $pdo->prepare("SELECT booking_id, payment_id FROM bookings WHERE schedule_id = :schedule_id");
-            $allBookingsStmt->execute([':schedule_id' => $scheduleId]);
-            $allBookingRows = $allBookingsStmt->fetchAll(PDO::FETCH_ASSOC);
-
-            $allBookingIds = array_column($allBookingRows, 'booking_id');
-            $allPaymentIds = array_values(array_filter(array_column($allBookingRows, 'payment_id')));
-
-            if (!empty($allBookingIds)) {
-                $bookPlaceholders = implode(',', array_fill(0, count($allBookingIds), '?'));
-                $delBookStmt = $pdo->prepare("DELETE FROM bookings WHERE booking_id IN ($bookPlaceholders)");
-                $delBookStmt->execute($allBookingIds);
-            }
-
-            if ($hasPaymentsTable && !empty($allPaymentIds)) {
-                $payPlaceholders = implode(',', array_fill(0, count($allPaymentIds), '?'));
-                $delPayStmt = $pdo->prepare("DELETE FROM payments WHERE payment_id IN ($payPlaceholders)");
-                $delPayStmt->execute($allPaymentIds);
-            }
+        if (!empty($inactiveBookingIds)) {
+            $placeholders = implode(',', array_fill(0, count($inactiveBookingIds), '?'));
+            $pdo->prepare("DELETE FROM booking_attendees WHERE booking_id IN ($placeholders)")
+                ->execute($inactiveBookingIds);
+            $pdo->prepare("DELETE FROM bookings WHERE booking_id IN ($placeholders)")
+                ->execute($inactiveBookingIds);
         }
 
         $stmt = $pdo->prepare("DELETE FROM class_schedules WHERE schedule_id = :schedule_id");

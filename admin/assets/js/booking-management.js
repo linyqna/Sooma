@@ -101,38 +101,40 @@
         return parseInt(p[2], 10) + ' ' + MONTHS_ID[parseInt(p[1], 10) - 1] + ' ' + p[0];
     }
 
-    function compareIdsFallback(a, b) {
-        var aIsReq = /^req-/i.test(a);
-        var bIsReq = /^req-/i.test(b);
+    function isReqPrivateItem(id, map) {
+        var key = String(id || '');
+        if (/^req-/i.test(key)) return true;
+        var item = map && map[key];
+        return Boolean(item && item.is_private_request);
+    }
+
+    function extractNumericId(id) {
+        var match = String(id || '').match(/(\d+)/);
+        return match ? parseInt(match[1], 10) : NaN;
+    }
+
+    function compareBookingIds(a, b, map) {
+        var aIsReq = isReqPrivateItem(a, map);
+        var bIsReq = isReqPrivateItem(b, map);
+
+        // 1. Khusus req private (#REQ-...) selalu paling atas
         if (aIsReq && !bIsReq) return -1;
         if (!aIsReq && bIsReq) return 1;
 
-        var numA = Number(String(a).replace(/^req-/i, ''));
-        var numB = Number(String(b).replace(/^req-/i, ''));
-        if (!isNaN(numA) && !isNaN(numB)) {
+        // 2. Booking/request terbaru (ID terbesar) berada di paling atas;
+        //    Payment Receipt mengikuti urutan booking tanpa diprioritaskan ke atas.
+        var numA = extractNumericId(a);
+        var numB = extractNumericId(b);
+        if (!isNaN(numA) && !isNaN(numB) && numA !== numB) {
             return numB - numA;
         }
         return String(b).localeCompare(String(a));
     }
 
-    function getSortedBookingIds(map, order) {
-        if (Array.isArray(order) && order.length) {
-            var seen = {};
-            var ordered = [];
-            order.forEach(function (id) {
-                var key = String(id);
-                if (map && Object.prototype.hasOwnProperty.call(map, key) && !seen[key]) {
-                    seen[key] = true;
-                    ordered.push(key);
-                }
-            });
-            var rest = Object.keys(map || {}).filter(function (key) {
-                return !seen[key];
-            }).sort(compareIdsFallback);
-            return ordered.concat(rest);
-        }
-
-        return Object.keys(map || {}).sort(compareIdsFallback);
+    function getSortedBookingIds(map) {
+        return Object.keys(map || {}).sort(function (a, b) {
+            return compareBookingIds(a, b, map);
+        });
     }
 
     var toastTimer = null;
@@ -567,7 +569,9 @@
 
             receiptNote.hidden = !isPrivateReq;
             receiptNote.textContent = isPrivateReq
-                ? 'Accept this request so the customer can proceed with payment.'
+                ? (isPackagePay
+                    ? 'Accept this request to confirm the session using the customer\'s Package Plan.'
+                    : 'Accept this request so the customer can proceed with payment.')
                 : '';
         } else {
             if (categoryInput) categoryInput.disabled = true;
@@ -650,8 +654,16 @@
 
                 if (wasPrivateReq) {
                     var reqDisplayId = (bookings[id] && bookings[id].display_id) || id;
+                    var isConfirmedPkg = (res.status === 'confirmed' || res.payment_type === 'package');
                     closeModal(receiptModal);
-                    toast(reqDisplayId + ' accepted' + (res.booking_code ? ' (' + res.booking_code + ')' : '') + '. Waiting for customer payment.');
+                    toast(
+                        reqDisplayId +
+                        (isConfirmedPkg
+                            ? ' accepted & confirmed via Package Plan'
+                            : ' accepted') +
+                        (res.booking_code ? ' (' + res.booking_code + ')' : '') +
+                        (isConfirmedPkg ? '.' : '. Waiting for customer payment.')
+                    );
                     syncBookingPage(true);
                     return;
                 }
@@ -756,7 +768,7 @@
             var row = tbody ? tbody.querySelector('tr[data-id="' + id + '"]') : null;
             if (row) row.remove();
             delete bookings[id];
-            bookingOrder = bookingOrder.filter(function (bid) { return String(bid) !== String(id); });
+            bookingOrder = getSortedBookingIds(bookings);
             rebuildTableRows();
             render();
             toast(item.display_id + ' deleted.');
@@ -782,7 +794,7 @@
         allRows().forEach(function (r) { r.remove(); });
 
         var fragment = document.createDocumentFragment();
-        getSortedBookingIds(bookings, bookingOrder).forEach(function (id) {
+        getSortedBookingIds(bookings).forEach(function (id) {
             var b = bookings[id];
             var tr = document.createElement('tr');
             tr.setAttribute('data-id', b.id);
@@ -858,7 +870,7 @@
                 }
 
                 bookings = fresh.bookings;
-                bookingOrder = Array.isArray(fresh.booking_order) ? fresh.booking_order.slice() : [];
+                bookingOrder = getSortedBookingIds(bookings);
                 rebuildTableRows();
                 render();
             })

@@ -317,7 +317,6 @@ a.pagination__arrow:focus-visible { opacity: 0.55; outline: none; }
     color: #4a635b;
 }
 
-/* Modal Show Detail */
 .schedule-modal[hidden] {
     display: none;
 }

@@ -264,8 +264,8 @@ try {
                c.user_id,
                p.payment_proof,
                p.verification_status as payment_verification_status,
-               coalesce(p.rejection_reason, '') as rejection_reason,
-               coalesce(p.admin_note, '') as payment_admin_note,
+               coalesce(nullif(to_jsonb(p)->>'rejection_reason', ''), '') as rejection_reason,
+               coalesce(nullif(to_jsonb(p)->>'admin_note', ''), '') as payment_admin_note,
                coalesce(mc.class_name, '') as class_name,
                coalesce(cs.class_type, '') as class_type,
                cs.schedule_date,
@@ -431,22 +431,27 @@ if (empty($_SESSION['csrf'])) {
     $_SESSION['csrf'] = bin2hex(random_bytes(32));
 }
 
-$rejectReason = strtolower(trim((string) ($booking['rejection_reason'] ?? '')));
-if ($rejectReason === '' && !empty($booking['payment_admin_note'])) {
-    $noteLower = strtolower((string) $booking['payment_admin_note']);
-    if (str_contains($noteLower, 'nota salah') || str_contains($noteLower, 'wrong_receipt')) {
-        $rejectReason = 'wrong_receipt';
-    } elseif (str_contains($noteLower, 'dana kurang') || str_contains($noteLower, 'insufficient_funds')) {
-        $rejectReason = 'insufficient_funds';
-    } elseif (str_contains($noteLower, 'jadwal bentrok') || str_contains($noteLower, 'schedule_conflict')) {
-        $rejectReason = 'schedule_conflict';
-    }
-}
-
 $isRejectedPayment = (
     strtolower((string) ($booking['status'] ?? '')) === 'payment_rejected'
     || strtolower((string) ($booking['payment_verification_status'] ?? '')) === 'rejected'
 );
+
+$rejectReason = strtolower(trim((string) ($booking['rejection_reason'] ?? '')));
+if ($rejectReason === '' && !empty($booking['payment_admin_note'])) {
+    $noteLower = strtolower((string) $booking['payment_admin_note']);
+    if (str_contains($noteLower, 'nota salah') || str_contains($noteLower, 'wrong_receipt') || str_contains($noteLower, 'receipt')) {
+        $rejectReason = 'wrong_receipt';
+    } elseif (str_contains($noteLower, 'dana kurang') || str_contains($noteLower, 'insufficient_funds') || str_contains($noteLower, 'insufficient')) {
+        $rejectReason = 'insufficient_funds';
+    } elseif (str_contains($noteLower, 'jadwal bentrok') || str_contains($noteLower, 'schedule_conflict') || str_contains($noteLower, 'conflict')) {
+        $rejectReason = 'schedule_conflict';
+    }
+}
+
+// Fallback agar transaksi rejected yang belum memiliki kolom rejection_reason tetap bisa re-upload
+if ($isRejectedPayment && $rejectReason === '') {
+    $rejectReason = 'wrong_receipt';
+}
 
 $isWrongReceiptRejected      = ($isRejectedPayment && $rejectReason === 'wrong_receipt');
 $isInsufficientFundsRejected = ($isRejectedPayment && $rejectReason === 'insufficient_funds');
@@ -526,18 +531,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->beginTransaction();
             $existingPaymentId = (int) ($booking['payment_id'] ?? 0);
 
+            $colStmt = $pdo->query("
+                select column_name
+                  from information_schema.columns
+                 where table_schema = 'sooma_wellness'
+                   and table_name = 'payments'
+            ");
+            $payCols = array_flip($colStmt->fetchAll(PDO::FETCH_COLUMN));
+
             if ($existingPaymentId > 0) {
                 $step = 'update_payment';
-                $upPay = $pdo->prepare("
-                    update sooma_wellness.payments
-                       set gross_amount = :amount,
-                           payment_method = 'bank_transfer',
-                           payment_proof = :proof,
-                           verification_status = 'pending',
-                           rejection_reason = null,
-                           uploaded_at = clock_timestamp()
-                     where payment_id = :pid
-                ");
+                $setParts = [
+                    "gross_amount = :amount",
+                    "payment_method = 'bank_transfer'",
+                    "payment_proof = :proof",
+                    "verification_status = 'pending'",
+                    "uploaded_at = clock_timestamp()",
+                ];
+                if (isset($payCols['rejection_reason'])) {
+                    $setParts[] = 'rejection_reason = null';
+                }
+                if (isset($payCols['admin_note'])) {
+                    $setParts[] = 'admin_note = null';
+                }
+
+                $upPay = $pdo->prepare(sprintf(
+                    'update sooma_wellness.payments set %s where payment_id = :pid',
+                    implode(', ', $setParts)
+                ));
                 $upPay->execute([
                     ':amount' => $amount,
                     ':proof'  => $proofDataUri,
@@ -546,24 +567,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $paymentId = $existingPaymentId;
             } else {
                 $step = 'insert_payment';
-                $insPay = $pdo->prepare("
-                    insert into sooma_wellness.payments (
-                        gross_amount,
-                        payment_method,
-                        payment_proof,
-                        verification_status,
-                        rejection_reason,
-                        uploaded_at
-                    ) values (
-                        :amount,
-                        'bank_transfer',
-                        :proof,
-                        'pending',
-                        null,
-                        clock_timestamp()
-                    )
-                    returning payment_id
-                ");
+                $insCols = ['gross_amount', 'payment_method', 'payment_proof', 'verification_status', 'uploaded_at'];
+                $insVals = [':amount', "'bank_transfer'", ':proof', "'pending'", 'clock_timestamp()'];
+                if (isset($payCols['rejection_reason'])) {
+                    $insCols[] = 'rejection_reason';
+                    $insVals[] = 'null';
+                }
+                if (isset($payCols['admin_note'])) {
+                    $insCols[] = 'admin_note';
+                    $insVals[] = 'null';
+                }
+
+                $insPay = $pdo->prepare(sprintf(
+                    'insert into sooma_wellness.payments (%s) values (%s) returning payment_id',
+                    implode(', ', $insCols),
+                    implode(', ', $insVals)
+                ));
                 $insPay->execute([
                     ':amount' => $amount,
                     ':proof'  => $proofDataUri,
@@ -617,10 +636,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->beginTransaction();
 
             $stLockBook = $pdo->prepare("
-                select b.booking_id, b.customer_id, b.booking_status, b.expires_at, b.user_package_id
-                  from sooma_wellness.bookings b
-                 where b.booking_id = :id
-                 for update
+                select b.booking_id, b.customer_id, b.booking_status, b.expires_at, b.user_package_id,
+                        (b.expires_at is not null and b.expires_at <= clock_timestamp()) as is_expired
+                    from sooma_wellness.bookings b
+                where b.booking_id = :id
+            for update
             ");
             $stLockBook->execute([':id' => $dbId]);
             $lockedBook = $stLockBook->fetch(PDO::FETCH_ASSOC);
@@ -629,7 +649,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (
                 !$lockedBook
                 || !in_array($lockedBook['booking_status'], $allowedBookStates, true)
-                || (!$canReuploadReceipt && $lockedBook['expires_at'] !== null && strtotime((string) $lockedBook['expires_at']) <= time())
+                || (!$canReuploadReceipt && !empty($lockedBook['is_expired']))
             ) {
                 $pdo->rollBack();
                 $reply(false, 'This booking can no longer be confirmed. Please refresh the page.', 409);
@@ -799,13 +819,13 @@ $receiptFile     = (string) ($booking['payment_proof'] ?? '');
 $rejectNotice = '';
 if ($isRejectedPayment) {
     if ($rejectReason === 'wrong_receipt') {
-        $rejectNotice = 'Upload payment receipt yang sesuai';
+        $rejectNotice = 'Please upload the correct payment receipt.';
     } elseif ($rejectReason === 'insufficient_funds') {
-        $rejectNotice = 'Dana kurang. Silakan transfer kekurangan dan upload payment receipt.';
+        $rejectNotice = 'Insufficient payment received. Please transfer the remaining balance and upload the payment receipt.';
     } elseif ($rejectReason === 'schedule_conflict') {
-        $rejectNotice = 'Pembayaran ditolak karena jadwal bentrok.';
+        $rejectNotice = 'Payment rejected due to a scheduling conflict.';
     } else {
-        $rejectNotice = (string) ($booking['payment_admin_note'] ?: 'Pembayaran ditolak.');
+        $rejectNotice = (string) ($booking['payment_admin_note'] ?: 'Payment rejected.');
     }
 }
 
@@ -1003,7 +1023,7 @@ require __DIR__ . '/../includes/header.php';
                         </div>
                     </div>
                 <?php else: ?>
-                    <p class="pay-hint"><i class="ph ph-upload-simple"></i> Upload Payment Receipt yang sesuai</p>
+                    <p class="pay-hint"><i class="ph ph-upload-simple"></i>  Upload Here.</p>
                 <?php endif; ?>
 
                 <form id="pay-upload-form" class="pay-upload pay-bank-upload" method="post" action="<?= e($formAction) ?>"
@@ -1016,7 +1036,7 @@ require __DIR__ . '/../includes/header.php';
                     <label for="pay-receipt" id="pay-upload-btn"
                         class="pay-upload-btn <?= $canUpload ? '' : 'is-disabled' ?>"
                         role="button" tabindex="<?= $canUpload ? '0' : '-1' ?>" aria-disabled="<?= $canUpload ? 'false' : 'true' ?>">
-                        <i class="ph ph-upload-simple"></i><span><?= $isInsufficientFundsRejected ? 'Upload New Receipt' : 'Upload Payment Receipt' ?></span>
+                        <i class="ph ph-upload-simple"></i><span><?= $canReuploadReceipt ? 'Upload New Receipt' : 'Upload Payment Receipt' ?></span>
                     </label>
 
                     <div class="pay-preview" id="pay-preview" <?= $receipt ? '' : 'hidden' ?>>
@@ -1062,8 +1082,7 @@ require __DIR__ . '/../includes/header.php';
             <div class="pay-countdown">
                 <span class="pay-countdown__label">Payment Countdown</span>
                 <span class="pay-countdown__time" id="pay-countdown" aria-live="off">
-                    <?php if (in_array($status, ['verifying', 'confirmed', 'rejected'], true)): ?>--:--<?php elseif ($status === 'expired'): ?>00:00<?php else: ?><?= sprintf('%02d:%02d', intdiv($remaining, 60), $remaining % 60) ?><?php endif; ?>
-                </span>
+                    <?php if (in_array($status, ['verifying', 'confirmed', 'rejected'], true) || ($canReuploadReceipt && $remaining <= 0)): ?>--:--<?php elseif ($status === 'expired'): ?>00:00<?php elseif ($remaining >= 3600): ?><?= sprintf('%02d:%02d:%02d', intdiv($remaining, 3600), intdiv($remaining % 3600, 60), $remaining % 60) ?><?php else: ?><?= sprintf('%02d:%02d', intdiv($remaining, 60), $remaining % 60) ?><?php endif; ?> </span>
             </div>
 
             <?php $isFinishEnabled = in_array($status, ['verifying', 'confirmed'], true); ?>

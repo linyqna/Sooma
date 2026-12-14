@@ -23,6 +23,18 @@ function sendJson(int $code, array $payload): void
     exit;
 }
 
+function getTableColumns(PDO $pdo, string $schema, string $table): array
+{
+    $stmt = $pdo->prepare("
+        select column_name
+          from information_schema.columns
+         where table_schema = :s
+           and table_name = :t
+    ");
+    $stmt->execute([':s' => $schema, ':t' => $table]);
+    return array_flip($stmt->fetchAll(PDO::FETCH_COLUMN));
+}
+
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     sendJson(405, ['success' => false, 'message' => 'Method not allowed.']);
 }
@@ -48,7 +60,7 @@ if (!file_exists($connPath)) {
     sendJson(500, ['success' => false, 'message' => 'Database connection file not found.']);
 }
 
-require_once dirname(__DIR__, 2) . '/login-regist/connection.php';
+require_once $connPath;
 
 if (!isset($pdo) || !$pdo instanceof PDO) {
     sendJson(500, ['success' => false, 'message' => 'PDO connection unavailable.']);
@@ -67,21 +79,28 @@ if ($requestId <= 0 || !in_array($action, ['accept', 'approve', 'reject'], true)
 try {
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     $pdo->exec('set search_path to sooma_wellness, public');
+
+    $reqCols   = getTableColumns($pdo, 'sooma_wellness', 'request_classes');
+    $schedCols = getTableColumns($pdo, 'sooma_wellness', 'class_schedules');
+    $bookCols  = getTableColumns($pdo, 'sooma_wellness', 'bookings');
+    $attCols   = getTableColumns($pdo, 'sooma_wellness', 'booking_attendees');
+
     $pdo->beginTransaction();
 
     $stReq = $pdo->prepare("
         select rc.*,
+               to_jsonb(rc) as rc_json,
                mc.class_name,
                c.user_id as customer_user_id,
                u.name as customer_name,
                u.email as customer_email,
-               u.phone_number as customer_phone
+               coalesce(u.phone_number, '') as customer_phone
           from sooma_wellness.request_classes rc
           join sooma_wellness.master_classes mc on mc.class_id = rc.class_id
           join sooma_wellness.customers c on c.customer_id = rc.customer_id
           join sooma_wellness.users u on u.user_id = c.user_id
          where rc.request_id = :rid
-         for update
+         for update of rc
     ");
     $stReq->execute([':rid' => $requestId]);
     $req = $stReq->fetch(PDO::FETCH_ASSOC);
@@ -91,23 +110,31 @@ try {
         sendJson(404, ['success' => false, 'message' => 'Private class request not found.']);
     }
 
-    if (strtolower((string) $req['status']) !== 'pending') {
+    if (strtolower(trim((string) ($req['status'] ?? 'pending'))) !== 'pending') {
         $pdo->rollBack();
         sendJson(409, ['success' => false, 'message' => 'This request has already been processed (' . $req['status'] . ').']);
     }
 
-    // Jika Admin menolak request
     if ($action === 'reject') {
-        $stRej = $pdo->prepare("
-            update sooma_wellness.request_classes
-               set status = 'rejected',
-                   admin_note = :note
-             where request_id = :rid
-        ");
-        $stRej->execute([
-            ':note' => $adminNote !== '' ? $adminNote : null,
-            ':rid'  => $requestId,
-        ]);
+        if (isset($reqCols['admin_note'])) {
+            $stRej = $pdo->prepare("
+                update sooma_wellness.request_classes
+                   set status = 'rejected',
+                       admin_note = :note
+                 where request_id = :rid
+            ");
+            $stRej->execute([
+                ':note' => $adminNote !== '' ? $adminNote : null,
+                ':rid'  => $requestId,
+            ]);
+        } else {
+            $stRej = $pdo->prepare("
+                update sooma_wellness.request_classes
+                   set status = 'rejected'
+                 where request_id = :rid
+            ");
+            $stRej->execute([':rid' => $requestId]);
+        }
 
         $pdo->commit();
         sendJson(200, [
@@ -117,19 +144,32 @@ try {
         ]);
     }
 
-    // Hitung rentang waktu sesi (durasi 60 menit)
-    $prefDate  = (string) $req['preferred_date'];
-    $startDt   = new DateTimeImmutable($prefDate . ' ' . $req['preferred_time']);
+    $studioTz   = new DateTimeZone('Asia/Jakarta');
+    $todayWib   = new DateTimeImmutable('today', $studioTz);
+    $minWib     = $todayWib->modify('+1 day');
+    $prefDate   = trim((string) ($req['preferred_date'] ?? ''));
+    $reqDateObj = DateTimeImmutable::createFromFormat('!Y-m-d', $prefDate, $studioTz);
+
+    if (!$reqDateObj || $reqDateObj < $minWib) {
+        $pdo->rollBack();
+        sendJson(422, [
+            'success' => false,
+            'message' => 'Cannot approve this private request because the preferred date ('
+                . ($prefDate !== '' ? $prefDate : '-')
+                . ') is already on the same day or has passed (minimum H+1 WIB). Please reject this request.',
+        ]);
+    }
+
+    $startDt   = new DateTimeImmutable($prefDate . ' ' . $req['preferred_time'], $studioTz);
     $endDt     = $startDt->modify('+1 hour');
     $startTime = $startDt->format('H:i:s');
     $endTime   = $endDt->format('H:i:s');
 
-    $rawCoachChoice  = trim((string) ($req['preferred_coach'] ?? ''));
-    $isAnyCoach      = ($rawCoachChoice === '' || strcasecmp($rawCoachChoice, 'Any Available Coach') === 0);
-    $assignedCoach   = null;
+    $rawCoachChoice = trim((string) ($req['preferred_coach'] ?? ''));
+    $isAnyCoach     = ($rawCoachChoice === '' || strcasecmp($rawCoachChoice, 'Any Available Coach') === 0);
+    $assignedCoach  = null;
 
     if (!$isAnyCoach) {
-        // 1A. User memilih coach spesifik: cari & cek bentrok jadwal
         $cleanCoachName = trim((string) preg_replace('/^coach\s+/i', '', $rawCoachChoice));
 
         $stCoach = $pdo->prepare("
@@ -138,7 +178,7 @@ try {
               from sooma_wellness.instructors i
               join sooma_wellness.users u on u.user_id = i.user_id
              where lower(trim(u.name)) in (lower(:raw_name), lower(:clean_name))
-               and coalesce(i.status, 'active') not ilike 'inactive%'
+               and coalesce(nullif(to_jsonb(i)->>'status', ''), 'active') not ilike 'inactive%'
              limit 1
         ");
         $stCoach->execute([
@@ -155,7 +195,6 @@ try {
             ]);
         }
 
-        // Pastikan coach tidak punya jadwal bentrok pada tanggal & jam tersebut
         $stConflict = $pdo->prepare("
             select count(*)
               from sooma_wellness.class_schedules cs
@@ -191,7 +230,7 @@ try {
                        u.name as coach_name,
                        case
                            when (:is_pilates = true and (
-                               lower(coalesce(i.specialization, '') || ' ' || coalesce(i.title, '')) ~ '(pilates|reformer)'
+                               lower(coalesce(i.specialization, '')) ~ '(pilates|reformer)'
                                or exists (
                                    select 1
                                      from sooma_wellness.class_schedules cs_hist
@@ -201,7 +240,7 @@ try {
                                )
                            )) then 0
                            when (:is_yoga = true and (
-                               lower(coalesce(i.specialization, '') || ' ' || coalesce(i.title, '')) like '%yoga%'
+                               lower(coalesce(i.specialization, '')) like '%yoga%'
                                or exists (
                                    select 1
                                      from sooma_wellness.class_schedules cs_hist
@@ -227,7 +266,7 @@ try {
                        ) as weekly_schedule_count
                   from sooma_wellness.instructors i
                   join sooma_wellness.users u on u.user_id = i.user_id
-                 where coalesce(i.status, 'active') not ilike 'inactive%'
+                 where coalesce(nullif(to_jsonb(i)->>'status', ''), 'active') not ilike 'inactive%'
                    and not exists (
                        select 1
                          from sooma_wellness.class_schedules cs_busy
@@ -270,142 +309,261 @@ try {
 
     $assignedInstructorId = (int) $assignedCoach['instructor_id'];
     $assignedCoachName    = (string) $assignedCoach['coach_name'];
-    $attendeeCount        = max(1, (int) ($req['attendee_count'] ?? 1));
 
-    $stInsSched = $pdo->prepare("
-        insert into sooma_wellness.class_schedules (
-            class_id,
-            instructor_id,
-            level,
-            class_type,
-            schedule_date,
-            start_time,
-            end_time,
-            member_slot
-        ) values (
-            :class_id,
-            :instructor_id,
-            :level,
-            'Private',
-            cast(:schedule_date as date),
-            cast(:start_time as time),
-            cast(:end_time as time),
-            :member_slot
-        )
-        returning schedule_id
-    ");
-    $stInsSched->execute([
+    $attendeesList = json_decode((string) ($req['attendees_data'] ?? '[]'), true);
+    if (!is_array($attendeesList) || empty($attendeesList)) {
+        $attendeesList = [[
+            'name'    => $req['customer_name'],
+            'phone'   => $req['customer_phone'] ?: '-',
+            'email'   => $req['customer_email'],
+            'medical' => $req['medical_notes'] ?? '',
+        ]];
+    }
+
+    $attendeeCount = max(1, (int) ($req['attendee_count'] ?? count($attendeesList)));
+    $resolvedLevel = trim((string) ($req['level'] ?? '')) ?: 'Beginner';
+
+    $sCols = ['class_id', 'instructor_id', 'schedule_date', 'start_time', 'end_time', 'member_slot'];
+    $sVals = [':class_id', ':instructor_id', 'cast(:schedule_date as date)', 'cast(:start_time as time)', 'cast(:end_time as time)', ':member_slot'];
+    $sArgs = [
         ':class_id'      => (int) $req['class_id'],
         ':instructor_id' => $assignedInstructorId,
-        ':level'         => 'Private',
         ':schedule_date' => $prefDate,
         ':start_time'    => $startTime,
         ':end_time'      => $endTime,
         ':member_slot'   => $attendeeCount,
-    ]);
+    ];
+
+    if (isset($schedCols['class_type'])) {
+        $sCols[] = 'class_type';
+        $sVals[] = ':class_type';
+        $sArgs[':class_type'] = 'Private';
+    }
+    if (isset($schedCols['level'])) {
+        $sCols[] = 'level';
+        $sVals[] = ':level';
+        $sArgs[':level'] = $resolvedLevel;
+    }
+
+    $stInsSched = $pdo->prepare(sprintf(
+        'insert into sooma_wellness.class_schedules (%s) values (%s) returning schedule_id',
+        implode(', ', $sCols),
+        implode(', ', $sVals)
+    ));
+    $stInsSched->execute($sArgs);
     $scheduleId = (int) $stInsSched->fetchColumn();
 
-    // 3. Buat record booking berstatus 'unpaid' agar user bisa lanjut pembayaran
-    $bookingCode = sprintf('PRV-%04d', $requestId);
-    $expiresAt   = (new DateTimeImmutable('+24 hours'))->format('Y-m-d H:i:s');
+    // Cek paket aktif customer & buat record booking ('confirmed' jika pakai package)
+    $rcMeta        = json_decode((string) ($req['rc_json'] ?? '{}'), true) ?: [];
+    $reqPayChoice  = strtolower(trim((string) ($rcMeta['payment_type_choice'] ?? $rcMeta['payment_type'] ?? '')));
+    $reqUserPkgId  = !empty($rcMeta['user_package_id']) ? (int) $rcMeta['user_package_id'] : 0;
+    $reqPackageId  = !empty($rcMeta['package_id']) ? (int) $rcMeta['package_id'] : 0;
+    $activePackage = null;
 
-    $stInsBooking = $pdo->prepare("
-        insert into sooma_wellness.bookings (
-            customer_id,
-            schedule_id,
-            payment_type_choice,
-            booking_status,
-            booking_code,
-            expires_at,
-            class_type
-        ) values (
-            :customer_id,
-            :schedule_id,
-            'transfer',
-            'unpaid',
-            :booking_code,
-            cast(:expires_at as timestamp),
-            'Private'
-        )
-        returning booking_id
-    ");
-    $stInsBooking->execute([
-        ':customer_id'  => (int) $req['customer_id'],
-        ':schedule_id'  => $scheduleId,
-        ':booking_code' => $bookingCode,
-        ':expires_at'   => $expiresAt,
-    ]);
-    $bookingId = (int) $stInsBooking->fetchColumn();
-
-    // 4. Salin daftar peserta ke booking_attendees
-    $attendeesList = json_decode((string) ($req['attendees_data'] ?? '[]'), true);
-    if (!is_array($attendeesList) || empty($attendeesList)) {
-        $attendeesList = [[
-            'name'         => $req['customer_name'],
-            'phone'        => $req['customer_phone'],
-            'email'        => $req['customer_email'],
-            'medical'      => $req['medical_notes'] ?? '',
-            'not_pregnant' => true,
-        ]];
+    if ($reqPayChoice !== 'dropin') {
+        if ($reqUserPkgId > 0) {
+            $stPkg = $pdo->prepare("
+                select up.user_package_id,
+                       up.remaining_sessions,
+                       p.package_name
+                  from sooma_wellness.user_packages up
+                  join sooma_wellness.packages p on p.package_id = up.package_id
+                  left join sooma_wellness.payments pay on pay.payment_id = up.payment_id
+                 where up.user_package_id = :upid
+                   and up.customer_id = :cid
+                   and up.remaining_sessions > 0
+                   and up.expired_at > clock_timestamp()
+                   and (up.payment_id is null or lower(coalesce(pay.verification_status, 'verified')) in ('verified', 'paid', 'settled'))
+                 for update of up
+            ");
+            $stPkg->execute([
+                ':upid' => $reqUserPkgId,
+                ':cid'  => (int) $req['customer_id'],
+            ]);
+            $activePackage = $stPkg->fetch(PDO::FETCH_ASSOC) ?: null;
+        } elseif ($reqPackageId > 0) {
+            $stPkg = $pdo->prepare("
+                select up.user_package_id,
+                       up.remaining_sessions,
+                       p.package_name
+                  from sooma_wellness.user_packages up
+                  join sooma_wellness.packages p on p.package_id = up.package_id
+                  left join sooma_wellness.payments pay on pay.payment_id = up.payment_id
+                 where up.package_id = :pkgid
+                   and up.customer_id = :cid
+                   and up.remaining_sessions > 0
+                   and up.expired_at > clock_timestamp()
+                   and (up.payment_id is null or lower(coalesce(pay.verification_status, 'verified')) in ('verified', 'paid', 'settled'))
+                 order by up.expired_at asc, up.user_package_id asc
+                 limit 1
+                 for update of up
+            ");
+            $stPkg->execute([
+                ':pkgid' => $reqPackageId,
+                ':cid'   => (int) $req['customer_id'],
+            ]);
+            $activePackage = $stPkg->fetch(PDO::FETCH_ASSOC) ?: null;
+        } else {
+            $stPkg = $pdo->prepare("
+                select up.user_package_id,
+                       up.remaining_sessions,
+                       p.package_name
+                  from sooma_wellness.user_packages up
+                  join sooma_wellness.packages p on p.package_id = up.package_id
+                  left join sooma_wellness.payments pay on pay.payment_id = up.payment_id
+                 where up.customer_id = :cid
+                   and p.class_id = :class_id
+                   and up.remaining_sessions > 0
+                   and up.expired_at > clock_timestamp()
+                   and (up.payment_id is null or lower(coalesce(pay.verification_status, 'verified')) in ('verified', 'paid', 'settled'))
+                 order by
+                       case when lower(p.package_name) like '%private%' then 0 else 1 end asc,
+                       up.expired_at asc,
+                       up.user_package_id asc
+                 limit 1
+                 for update of up
+            ");
+            $stPkg->execute([
+                ':cid'      => (int) $req['customer_id'],
+                ':class_id' => (int) $req['class_id'],
+            ]);
+            $activePackage = $stPkg->fetch(PDO::FETCH_ASSOC) ?: null;
+        }
     }
 
-    $stInsAtt = $pdo->prepare("
-        insert into sooma_wellness.booking_attendees (
-            booking_id,
-            user_id,
-            attendee_name,
-            phone,
-            email,
-            medical_notes,
-            not_pregnant
-        ) values (
-            :booking_id,
-            :user_id,
-            :attendee_name,
-            :phone,
-            :email,
-            :medical_notes,
-            :not_pregnant
-        )
-    ");
+    $isPaidWithPackage = ($activePackage !== null);
+    $paymentChoice     = $isPaidWithPackage ? 'package' : 'dropin';
+    $bookingStatus     = $isPaidWithPackage ? 'confirmed' : 'waiting_payment';
+
+    if ($isPaidWithPackage) {
+        $pdo->prepare("
+            update sooma_wellness.user_packages
+               set remaining_sessions = remaining_sessions - 1
+             where user_package_id = :upid
+        ")->execute([':upid' => (int) $activePackage['user_package_id']]);
+    }
+
+    $bCols = ['customer_id', 'schedule_id', 'payment_type_choice', 'booking_status'];
+    $bVals = [':customer_id', ':schedule_id', ':pchoice', ':bstatus'];
+    $bArgs = [
+        ':customer_id' => (int) $req['customer_id'],
+        ':schedule_id' => $scheduleId,
+        ':pchoice'     => $paymentChoice,
+        ':bstatus'     => $bookingStatus,
+    ];
+
+    if ($isPaidWithPackage && isset($bookCols['user_package_id'])) {
+        $bCols[] = 'user_package_id';
+        $bVals[] = ':upid';
+        $bArgs[':upid'] = (int) $activePackage['user_package_id'];
+    }
+    if (isset($bookCols['class_type'])) {
+        $bCols[] = 'class_type';
+        $bVals[] = ':b_class_type';
+        $bArgs[':b_class_type'] = 'Private';
+    }
+    if (!$isPaidWithPackage && isset($bookCols['expires_at'])) {
+        $bCols[] = 'expires_at';
+        $bVals[] = "clock_timestamp() + interval '24 hours'";
+    }
+
+    $stInsBooking = $pdo->prepare(sprintf(
+        'insert into sooma_wellness.bookings (%s) values (%s) returning booking_id',
+        implode(', ', $bCols),
+        implode(', ', $bVals)
+    ));
+    $stInsBooking->execute($bArgs);
+    $bookingId   = (int) $stInsBooking->fetchColumn();
+    $bookingCode = sprintf('BK-%04d', $bookingId);
+
+    if (isset($bookCols['booking_code'])) {
+        $pdo->prepare('update sooma_wellness.bookings set booking_code = :code where booking_id = :bid')
+            ->execute([':code' => $bookingCode, ':bid' => $bookingId]);
+    }
+
+    $findUser = $pdo->prepare('select user_id from sooma_wellness.users where lower(email) = lower(:e) limit 1');
 
     foreach ($attendeesList as $idx => $att) {
-        $stInsAtt->execute([
-            ':booking_id'    => $bookingId,
-            ':user_id'       => $idx === 0 ? (int) $req['customer_user_id'] : null,
-            ':attendee_name' => (string) ($att['name'] ?? $req['customer_name']),
-            ':phone'         => (string) ($att['phone'] ?? ''),
-            ':email'         => (string) ($att['email'] ?? ''),
-            ':medical_notes' => trim((string) ($att['medical'] ?? '')) !== '' ? trim((string) ($att['medical'])) : null,
-            ':not_pregnant'  => !empty($att['not_pregnant']) ? 'true' : 'false',
-        ]);
+        if ($idx === 0) {
+            $attUid = (int) $req['customer_user_id'];
+        } else {
+            $findUser->execute([':e' => trim((string) ($att['email'] ?? ''))]);
+            $found  = $findUser->fetchColumn();
+            $attUid = $found !== false ? (int) $found : null;
+        }
+
+        $aCols = ['booking_id', 'user_id', 'attendee_name', 'phone', 'email', 'medical_notes'];
+        $aVals = [':booking_id', ':user_id', ':attendee_name', ':phone', ':email', ':medical_notes'];
+
+        if (isset($attCols['not_pregnant'])) {
+            $aCols[] = 'not_pregnant';
+            $aVals[] = ':not_pregnant';
+        }
+
+        $stInsAtt = $pdo->prepare(sprintf(
+            'insert into sooma_wellness.booking_attendees (%s) values (%s)',
+            implode(', ', $aCols),
+            implode(', ', $aVals)
+        ));
+
+        $medVal = trim((string) ($att['medical'] ?? ''));
+        $stInsAtt->bindValue(':booking_id', $bookingId, PDO::PARAM_INT);
+        $stInsAtt->bindValue(':user_id', $attUid, $attUid !== null ? PDO::PARAM_INT : PDO::PARAM_NULL);
+        $stInsAtt->bindValue(':attendee_name', trim((string) ($att['name'] ?? $req['customer_name'])));
+        $stInsAtt->bindValue(':phone', trim((string) ($att['phone'] ?? ($req['customer_phone'] ?: '-'))));
+        $stInsAtt->bindValue(':email', trim((string) ($att['email'] ?? $req['customer_email'])));
+        $stInsAtt->bindValue(':medical_notes', $medVal !== '' ? $medVal : null, $medVal !== '' ? PDO::PARAM_STR : PDO::PARAM_NULL);
+
+        if (isset($attCols['not_pregnant'])) {
+            $stInsAtt->bindValue(':not_pregnant', !empty($att['not_pregnant']) ? 'true' : 'false', PDO::PARAM_STR);
+        }
+
+        $stInsAtt->execute();
     }
 
-    // 5. Update status request_classes menjadi 'approved' & catat coach yang di-assign
-    $stUpdReq = $pdo->prepare("
-        update sooma_wellness.request_classes
-           set status = 'approved',
-               preferred_coach = :coach_name,
-               admin_note = :admin_note
-         where request_id = :rid
-    ");
-    $stUpdReq->execute([
-        ':coach_name' => $assignedCoachName,
-        ':admin_note' => $adminNote !== '' ? $adminNote : null,
-        ':rid'        => $requestId,
-    ]);
+    $reqSetParts = ["status = 'approved'"];
+    $reqSetArgs  = [':rid' => $requestId];
+
+    if (isset($reqCols['preferred_coach'])) {
+        $reqSetParts[]             = 'preferred_coach = :coach_name';
+        $reqSetArgs[':coach_name'] = $assignedCoachName;
+    }
+    if (isset($reqCols['admin_note'])) {
+        $reqSetParts[]             = 'admin_note = :admin_note';
+        $reqSetArgs[':admin_note'] = $adminNote !== '' ? $adminNote : null;
+    }
+    if (isset($reqCols['schedule_id'])) {
+        $reqSetParts[]      = 'schedule_id = :sid';
+        $reqSetArgs[':sid'] = $scheduleId;
+    }
+    if (isset($reqCols['booking_id'])) {
+        $reqSetParts[]      = 'booking_id = :bid';
+        $reqSetArgs[':bid'] = $bookingId;
+    }
+
+    $stUpdReq = $pdo->prepare(sprintf(
+        'update sooma_wellness.request_classes set %s where request_id = :rid',
+        implode(', ', $reqSetParts)
+    ));
+    $stUpdReq->execute($reqSetArgs);
 
     $pdo->commit();
 
     sendJson(200, [
         'success'        => true,
         'status'         => 'approved',
+        'booking_status' => $bookingStatus,
+        'payment_type'   => $paymentChoice,
+        'package_name'   => $isPaidWithPackage ? (string) $activePackage['package_name'] : null,
         'request_id'     => $requestId,
         'schedule_id'    => $scheduleId,
         'booking_id'     => $bookingId,
         'booking_code'   => $bookingCode,
+        'level'          => $resolvedLevel,
         'assigned_coach' => $assignedCoachName,
-        'message'        => 'Private request approved and assigned to Coach ' . $assignedCoachName . '.',
+        'message'        => $isPaidWithPackage
+            ? 'Private request approved, assigned to Coach ' . $assignedCoachName . ', and confirmed via Package Plan.'
+            : 'Private request approved and assigned to Coach ' . $assignedCoachName . '.',
     ]);
 } catch (Throwable $e) {
     if ($pdo->inTransaction()) {

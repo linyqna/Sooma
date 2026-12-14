@@ -306,15 +306,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 const instructorKey = String(item.instructor || '').trim().replace(/^coach\s+/i, '');
                 const bgColor = coachColors[instructorKey] || coachColors[item.instructor] || '#A3B2A1';
                 const isPrivate = String(item.classType || '').toLowerCase().includes('private');
-                const isPastDue = isPrivate && Boolean(item.isPastDue || Number(item.pastDueCount || 0) > 0);
+                const isTemporaryBooked = isPrivate && Boolean(item.isTemporaryBooked);
 
-                const statusText = isPastDue
-                    ? 'Paid Past Due'
+                const statusText = isTemporaryBooked
+                    ? 'Temporary Booked'
                     : `${item.bookedCount}/${item.memberSlot} Participants`;
 
                 return `
                     <div
-                        class="schedule-event${isPrivate ? ' is-private' : ''}${isPastDue ? ' is-past-due' : ''}"
+                        class="schedule-event${isPrivate ? ' is-private' : ''}${isTemporaryBooked ? ' is-temporary' : ''}"
                         data-schedule-id="${item.scheduleId}"
                         style="--col: ${colIndex}; --start: ${startOffset}; --len: ${duration}; --coach-color: ${bgColor};"
                         title="${item.className}${isPrivate ? ' (Private)' : ''} - Coach ${item.instructor} (${item.startTime} - ${item.endTime}) • ${statusText}">

@@ -23,6 +23,50 @@ require_once file_exists($serviceInIncludes) ? $serviceInIncludes : $serviceInAp
 
 $dashboardData = getDashboardPayload($pdo, $_SESSION['csrf_token']);
 
+function book_is_req_private(string $id, array $item): bool
+{
+    return stripos($id, 'req-') === 0 || !empty($item['is_private_request']);
+}
+
+function book_extract_numeric_id(string $id): int
+{
+    if (preg_match('/(\d+)/', $id, $m)) {
+        return (int) $m[1];
+    }
+    return 0;
+}
+
+if (!empty($dashboardData['bookings']) && is_array($dashboardData['bookings'])) {
+    $rawBookings = $dashboardData['bookings'];
+    uksort($rawBookings, function ($a, $b) use ($rawBookings): int {
+        $idA    = (string) $a;
+        $idB    = (string) $b;
+        $aIsReq = book_is_req_private($idA, (array) ($rawBookings[$a] ?? []));
+        $bIsReq = book_is_req_private($idB, (array) ($rawBookings[$b] ?? []));
+
+        // 1. Khusus req private (#REQ-...) selalu berada paling atas
+        if ($aIsReq && !$bIsReq) {
+            return -1;
+        }
+        if (!$aIsReq && $bIsReq) {
+            return 1;
+        }
+
+        // 2. Urutkan dari booking/request terbaru (ID terbesar) ke terlama;
+        //    Payment Receipt mengikuti urutan booking tanpa diprioritaskan ke atas.
+        $numA = book_extract_numeric_id($idA);
+        $numB = book_extract_numeric_id($idB);
+        if ($numA !== $numB) {
+            return $numB <=> $numA;
+        }
+
+        return strcmp($idB, $idA);
+    });
+
+    $dashboardData['bookings']      = $rawBookings;
+    $dashboardData['booking_order'] = array_map('strval', array_keys($rawBookings));
+}
+
 $pageTitle  = 'Booking Management';
 $bodyClass  = 'admin-booking-page';
 $headerType = 'admin';
@@ -393,5 +437,5 @@ $bookingsList = (array) $dashboardData['bookings'];
 <script type="application/json" id="dashboard-data">
     <?= json_encode($dashboardData, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) ?>
 </script>
-<script src="./assets/js/booking-management.js"></script>
+<script src="./assets/js/booking-management.js?v=2"></script>
 <?php require_once __DIR__ . '/../includes/footer.php'; ?>
