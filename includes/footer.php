@@ -1,5 +1,5 @@
-<?php 
-$hideChrome = $hideChrome ?? false; 
+<?php
+$hideChrome = $hideChrome ?? false;
 $footerType = strtolower((string) ($footerType ?? $headerType ?? $_SESSION['user']['role_name'] ?? $_SESSION['role'] ?? 'customer'));
 $assetBase  = $assetBase ?? (file_exists('assets/css/footer.css') ? 'assets/' : '../assets/');
 
@@ -14,7 +14,7 @@ $footerMenus = match ($footerType) {
         'admin-dashboard.php'    => 'Home',
         'schedule-class.php'     => 'Schedule & Class',
         'booking-management.php' => 'Booking',
-        'instructor-list.php'        => 'Instructors',
+        'instructor-list.php'    => 'Instructors',
     ],
     'instructor' => [
         'instructor.php' => 'Home',
@@ -80,5 +80,11 @@ $footerMenus = match ($footerType) {
     </footer>
 <?php endif; ?>
 
+<?php if ($footerType === 'customer' && (!empty($_SESSION['user']) || !empty($_SESSION['user_id']))): ?>
+    <link rel="stylesheet" href="<?= htmlspecialchars($assetBase, ENT_QUOTES, 'UTF-8') ?>css/customer-notifications.css?v=1">
+    <script src="<?= htmlspecialchars($assetBase, ENT_QUOTES, 'UTF-8') ?>js/customer-notifications.js?v=1" defer></script>
+<?php endif; ?>
+
 </body>
+
 </html>
