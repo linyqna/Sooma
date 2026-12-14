@@ -277,10 +277,11 @@ if ($userId <= 0) {
     sendJsonResponse(401, ['success' => false, 'message' => 'Please log in before submitting a private class request.']);
 }
 
-$classIndexRaw = trim((string) ($_POST['class_index'] ?? ''));
-$classIdRaw    = trim((string) ($_POST['class_id'] ?? ''));
-$className     = trim((string) ($_POST['class_name'] ?? ''));
-$category      = trim((string) ($_POST['category'] ?? ''));
+$renewRequestId = (int) ($_POST['renew_request_id'] ?? 0);
+$classIndexRaw  = trim((string) ($_POST['class_index'] ?? ''));
+$classIdRaw     = trim((string) ($_POST['class_id'] ?? ''));
+$className      = trim((string) ($_POST['class_name'] ?? ''));
+$category       = trim((string) ($_POST['category'] ?? ''));
 
 $allowedLevels = ['Beginner', 'Intermediate', 'Advanced'];
 $rawLevel      = trim((string) ($_POST['level'] ?? $_POST['class_level'] ?? ''));
@@ -298,7 +299,11 @@ if (!in_array($paymentMethod, ['dropin', 'package'], true)) {
     $paymentMethod = 'dropin';
 }
 
-if (($classIdRaw === '' && $className === '') || $date === '' || $time === '') {
+if ($renewRequestId > 0) {
+    if ($date === '' || $time === '') {
+        sendJsonResponse(422, ['success' => false, 'message' => 'Please select your preferred date and time.']);
+    }
+} elseif (($classIdRaw === '' && $className === '') || $date === '' || $time === '') {
     sendJsonResponse(422, ['success' => false, 'message' => 'Please complete class, date, and time fields.']);
 }
 
@@ -348,54 +353,56 @@ $attendees = [];
 $medicalSummaryParts = [];
 $pregnancyUnconfirmed = [];
 
-foreach ((array) ($_POST['attendees'] ?? []) as $row) {
-    if (!is_array($row)) {
-        continue;
+if ($renewRequestId <= 0) {
+    foreach ((array) ($_POST['attendees'] ?? []) as $row) {
+        if (!is_array($row)) {
+            continue;
+        }
+        $name  = trim((string) ($row['name'] ?? ''));
+        $phone = (string) preg_replace('/[^\d+]/', '', (string) ($row['phone'] ?? ''));
+        $email = trim((string) ($row['email'] ?? ''));
+        $med   = trim((string) ($row['medical'] ?? ''));
+        $np    = !empty($row['not_pregnant']) && $row['not_pregnant'] !== '0';
+
+        if ($name === '' || $phone === '' || $email === '') {
+            continue;
+        }
+
+        $attendees[] = [
+            'name'         => $name,
+            'phone'        => $phone,
+            'email'        => $email,
+            'medical'      => $med,
+            'not_pregnant' => $np,
+        ];
+
+        if (!$np) {
+            $pregnancyUnconfirmed[] = $name;
+        }
+
+        if ($med !== '') {
+            $medicalSummaryParts[] = $med;
+        }
     }
-    $name  = trim((string) ($row['name'] ?? ''));
-    $phone = (string) preg_replace('/[^\d+]/', '', (string) ($row['phone'] ?? ''));
-    $email = trim((string) ($row['email'] ?? ''));
-    $med   = trim((string) ($row['medical'] ?? ''));
-    $np    = !empty($row['not_pregnant']) && $row['not_pregnant'] !== '0';
 
-    if ($name === '' || $phone === '' || $email === '') {
-        continue;
+    if (empty($attendees)) {
+        sendJsonResponse(422, ['success' => false, 'message' => 'Please fill in at least one valid participant.']);
     }
 
-    $attendees[] = [
-        'name'         => $name,
-        'phone'        => $phone,
-        'email'        => $email,
-        'medical'      => $med,
-        'not_pregnant' => $np,
-    ];
-
-    if (!$np) {
-        $pregnancyUnconfirmed[] = $name;
+    if (count($attendees) > 4) {
+        sendJsonResponse(422, ['success' => false, 'message' => 'Maximum 4 participants per private request.']);
     }
 
-    if ($med !== '') {
-        $medicalSummaryParts[] = $med;
+    if (!empty($pregnancyUnconfirmed)) {
+        sendJsonResponse(422, [
+            'success' => false,
+            'message' => 'Please confirm that every participant is not currently pregnant (' . implode(', ', $pregnancyUnconfirmed) . ').',
+        ]);
     }
-}
 
-if (empty($attendees)) {
-    sendJsonResponse(422, ['success' => false, 'message' => 'Please fill in at least one valid participant.']);
-}
-
-if (count($attendees) > 4) {
-    sendJsonResponse(422, ['success' => false, 'message' => 'Maximum 4 participants per private request.']);
-}
-
-if (!empty($pregnancyUnconfirmed)) {
-    sendJsonResponse(422, [
-        'success' => false,
-        'message' => 'Please confirm that every participant is not currently pregnant (' . implode(', ', $pregnancyUnconfirmed) . ').',
-    ]);
-}
-
-if ($paymentMethod === 'package' && $packageId <= 0) {
-    sendJsonResponse(422, ['success' => false, 'message' => 'Please select an active package before submitting.']);
+    if ($paymentMethod === 'package' && $packageId <= 0) {
+        sendJsonResponse(422, ['success' => false, 'message' => 'Please select an active package before submitting.']);
+    }
 }
 
 try {
@@ -424,6 +431,181 @@ try {
     }
 
     $pdo->beginTransaction();
+
+    $stCust = $pdo->prepare('select customer_id from sooma_wellness.customers where user_id = :uid limit 1');
+    $stCust->execute([':uid' => $userId]);
+    $customerId = $stCust->fetchColumn();
+
+    if ($customerId === false) {
+        if ($renewRequestId > 0) {
+            $pdo->rollBack();
+            sendJsonResponse(404, ['success' => false, 'message' => 'Customer profile not found.']);
+        }
+        $insCust = $pdo->prepare('insert into sooma_wellness.customers (user_id) values (:uid) returning customer_id');
+        $insCust->execute([':uid' => $userId]);
+        $customerId = (int) $insCust->fetchColumn();
+    } else {
+        $customerId = (int) $customerId;
+    }
+
+    if ($renewRequestId > 0) {
+        $stExisting = $pdo->prepare("
+            select rc.*,
+                   to_jsonb(rc) as rc_json,
+                   mc.class_name as master_class_name
+              from sooma_wellness.request_classes rc
+              join sooma_wellness.master_classes mc on mc.class_id = rc.class_id
+             where rc.request_id = :rid
+               and rc.customer_id = :cid
+             for update of rc
+        ");
+        $stExisting->execute([
+            ':rid' => $renewRequestId,
+            ':cid' => $customerId,
+        ]);
+        $existingReq = $stExisting->fetch(PDO::FETCH_ASSOC);
+
+        if (!$existingReq) {
+            $pdo->rollBack();
+            sendJsonResponse(404, ['success' => false, 'message' => 'Rejected private request not found.']);
+        }
+
+        if (strtolower(trim((string) ($existingReq['status'] ?? ''))) !== 'rejected') {
+            $pdo->rollBack();
+            sendJsonResponse(409, ['success' => false, 'message' => 'Only rejected requests can be renewed.']);
+        }
+
+        $exMeta            = json_decode((string) ($existingReq['rc_json'] ?? '{}'), true) ?: [];
+        $resolvedClassName = (string) $existingReq['master_class_name'];
+        if (!str_starts_with(strtolower($resolvedClassName), 'private')) {
+            $resolvedClassName = 'Private ' . $resolvedClassName;
+        }
+        $resolvedCategory  = trim((string) preg_replace('/^private\s+/i', '', $resolvedClassName));
+        $qty               = max(1, (int) ($exMeta['attendee_count'] ?? 1));
+        $resolvedClassType = $qty > 1 ? 'Private Group' : 'Private';
+        $resolvedLevel     = trim((string) ($exMeta['level'] ?? 'Beginner')) ?: 'Beginner';
+        $lockedCoach       = trim((string) ($exMeta['preferred_coach'] ?? 'Any Available Coach'));
+        $lockedPayMethod   = strtolower(trim((string) ($exMeta['payment_method'] ?? 'dropin')));
+        $lockedPkgId       = (int) ($exMeta['user_package_id'] ?? $exMeta['package_id'] ?? $exMeta['customer_package_id'] ?? 0);
+
+        $targetProgram = sprNormalizeProgram($resolvedCategory);
+        if (!in_array($targetProgram, ['reformer_pilates', 'regular_yoga'], true)) {
+            $targetProgram = sprNormalizeProgram($resolvedClassName);
+        }
+
+        $coachValidation = sprValidateCoachAndAvailability(
+            $pdo,
+            $lockedCoach,
+            $targetProgram,
+            $startDt->format('Y-m-d'),
+            $startDt->format('H:i:s'),
+            $endDt->format('H:i:s')
+        );
+
+        if (!$coachValidation['ok']) {
+            $pdo->rollBack();
+            sendJsonResponse((int) ($coachValidation['status'] ?? 422), [
+                'success' => false,
+                'message' => (string) $coachValidation['message'],
+            ]);
+        }
+
+        if ($lockedPayMethod === 'package' && $lockedPkgId > 0) {
+            $stPkg = $pdo->prepare("
+                select up.remaining_sessions as rem
+                  from sooma_wellness.user_packages up
+                 where up.user_package_id = :upid
+                   and up.customer_id = :cid
+                   and coalesce(nullif(trim(to_jsonb(up)->>'status'), ''), 'active') = 'active'
+                   and (up.expired_at is null or up.expired_at > clock_timestamp())
+                 limit 1
+            ");
+            $stPkg->execute([':upid' => $lockedPkgId, ':cid' => $customerId]);
+            $remSessions = $stPkg->fetchColumn();
+
+            if ($remSessions === false || (int) $remSessions < $qty) {
+                $pdo->rollBack();
+                sendJsonResponse(422, [
+                    'success' => false,
+                    'message' => 'Your selected package is no longer active or does not have enough remaining sessions.',
+                ]);
+            }
+        }
+
+        $updParts = [
+            'preferred_date = cast(:preferred_date as date)',
+            'preferred_time = cast(:preferred_time as time)',
+            "status = 'pending'",
+        ];
+        if (isset($availableCols['admin_note'])) {
+            $updParts[] = 'admin_note = null';
+        }
+        if (isset($availableCols['schedule_id'])) {
+            $updParts[] = 'schedule_id = null';
+        }
+        if (isset($availableCols['booking_id'])) {
+            $updParts[] = 'booking_id = null';
+        }
+        if (isset($availableCols['updated_at'])) {
+            $updParts[] = 'updated_at = clock_timestamp()';
+        }
+
+        $stUpd = $pdo->prepare(sprintf(
+            'update sooma_wellness.request_classes set %s where request_id = :rid and customer_id = :cid',
+            implode(', ', $updParts)
+        ));
+        $stUpd->execute([
+            ':preferred_date' => $startDt->format('Y-m-d'),
+            ':preferred_time' => $startDt->format('H:i:s'),
+            ':rid'            => $renewRequestId,
+            ':cid'            => $customerId,
+        ]);
+
+        $pdo->commit();
+
+        $requestCode  = sprintf('REQ-%04d', $renewRequestId);
+        $defaultImage = stripos($resolvedCategory . ' ' . $resolvedClassName, 'yoga') !== false
+            ? '../assets/images/class-yoga.jpg'
+            : '../assets/images/class-pilates.jpg';
+
+        $savedAttList = json_decode((string) ($exMeta['attendees_data'] ?? '[]'), true);
+        if (!is_array($savedAttList) || empty($savedAttList)) {
+            $savedAttList = [['name' => 'Participant', 'phone' => '-']];
+        }
+
+        $summarySessionData = [
+            'request_id'      => $renewRequestId,
+            'booking_code'    => $requestCode,
+            'class_name'      => $resolvedClassName,
+            'category'        => $resolvedCategory,
+            'class_type'      => $resolvedClassType,
+            'image'           => $defaultImage,
+            'date_readable'   => $startDt->format('l, j F Y'),
+            'time_readable'   => $startDt->format('H.i') . ' - ' . $endDt->format('H.i') . ' WIB',
+            'coach'           => (string) $coachValidation['coach_label'],
+            'level'           => $resolvedLevel,
+            'payment_method'  => $lockedPayMethod,
+            'user_package_id' => $lockedPkgId > 0 ? $lockedPkgId : null,
+            'package_id'      => $lockedPkgId > 0 ? $lockedPkgId : null,
+            'people_text'     => $qty . ($qty === 1 ? ' Person' : ' People'),
+            'participants'    => implode(', ', array_map(static fn(array $a): string => (string) ($a['name'] ?? '-'), $savedAttList)),
+            'lead_phone'      => (string) ($savedAttList[0]['phone'] ?? '-'),
+        ];
+
+        $_SESSION['rp_last_submitted']    = $summarySessionData;
+        $_SESSION['last_private_request'] = $summarySessionData;
+
+        sendJsonResponse(200, [
+            'success'         => true,
+            'request_id'      => $renewRequestId,
+            'booking_code'    => $requestCode,
+            'class_type'      => $resolvedClassType,
+            'level'           => $resolvedLevel,
+            'payment_method'  => $lockedPayMethod,
+            'user_package_id' => $lockedPkgId > 0 ? $lockedPkgId : null,
+            'package_id'      => $lockedPkgId > 0 ? $lockedPkgId : null,
+        ]);
+    }
 
     $masterClass = null;
     $hasExplicitClassId = ($classIdRaw !== '' && ctype_digit($classIdRaw) && $classIdRaw !== $classIndexRaw);
@@ -513,18 +695,6 @@ try {
             'success' => false,
             'message' => (string) $coachValidation['message'],
         ]);
-    }
-
-    $stCust = $pdo->prepare('select customer_id from sooma_wellness.customers where user_id = :uid limit 1');
-    $stCust->execute([':uid' => $userId]);
-    $customerId = $stCust->fetchColumn();
-
-    if ($customerId === false) {
-        $insCust = $pdo->prepare('insert into sooma_wellness.customers (user_id) values (:uid) returning customer_id');
-        $insCust->execute([':uid' => $userId]);
-        $customerId = (int) $insCust->fetchColumn();
-    } else {
-        $customerId = (int) $customerId;
     }
 
     // Validasi paket aktif di sooma_wellness.user_packages

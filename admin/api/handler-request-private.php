@@ -68,9 +68,36 @@ if (!isset($pdo) || !$pdo instanceof PDO) {
 
 /** @var PDO $pdo */
 
-$requestId = (int) ($_POST['request_id'] ?? 0);
-$action    = strtolower(trim((string) ($_POST['action'] ?? '')));
-$adminNote = trim((string) ($_POST['admin_note'] ?? ''));
+$requestId      = (int) ($_POST['request_id'] ?? 0);
+$action         = strtolower(trim((string) ($_POST['action'] ?? '')));
+$rawRejCategory = strtolower(trim((string) ($_POST['rejection_category'] ?? $_POST['rejection_reason'] ?? $_POST['reason'] ?? '')));
+$adminNote      = trim((string) ($_POST['admin_note'] ?? $_POST['note'] ?? ''));
+
+$rejectionCategory = '';
+if ($rawRejCategory !== '') {
+    if (
+        $rawRejCategory === 'schedule_conflict'
+        || str_contains($rawRejCategory, 'schedule')
+        || str_contains($rawRejCategory, 'conflict')
+        || str_contains($rawRejCategory, 'jadwal')
+        || str_contains($rawRejCategory, 'bentrok')
+    ) {
+        $rejectionCategory = 'schedule_conflict';
+    } else {
+        sendJson(422, [
+            'success' => false,
+            'message' => 'Invalid rejection category for private request. Only Schedule Conflict is allowed.',
+        ]);
+    }
+} elseif ($action === 'reject') {
+    if (array_key_exists('rejection_category', $_POST)) {
+        sendJson(422, [
+            'success' => false,
+            'message' => 'Please select a rejection category (Schedule Conflict) before rejecting.',
+        ]);
+    }
+    $rejectionCategory = 'schedule_conflict';
+}
 
 if ($requestId <= 0 || !in_array($action, ['accept', 'approve', 'reject'], true)) {
     sendJson(422, ['success' => false, 'message' => 'Invalid request_id or action.']);
@@ -79,6 +106,12 @@ if ($requestId <= 0 || !in_array($action, ['accept', 'approve', 'reject'], true)
 try {
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     $pdo->exec('set search_path to sooma_wellness, public');
+
+    try {
+        $pdo->exec('alter table sooma_wellness.request_classes add column if not exists admin_note text');
+        $pdo->exec('alter table sooma_wellness.request_classes add column if not exists rejection_category text');
+    } catch (Throwable $ddlEx) {
+    }
 
     $reqCols   = getTableColumns($pdo, 'sooma_wellness', 'request_classes');
     $schedCols = getTableColumns($pdo, 'sooma_wellness', 'class_schedules');
@@ -116,31 +149,38 @@ try {
     }
 
     if ($action === 'reject') {
-        if (isset($reqCols['admin_note'])) {
-            $stRej = $pdo->prepare("
-                update sooma_wellness.request_classes
-                   set status = 'rejected',
-                       admin_note = :note
-                 where request_id = :rid
-            ");
-            $stRej->execute([
-                ':note' => $adminNote !== '' ? $adminNote : null,
-                ':rid'  => $requestId,
-            ]);
-        } else {
-            $stRej = $pdo->prepare("
-                update sooma_wellness.request_classes
-                   set status = 'rejected'
-                 where request_id = :rid
-            ");
-            $stRej->execute([':rid' => $requestId]);
+        $reasonLabel = 'Schedule Conflict';
+        $finalNote   = $adminNote !== '' ? ($reasonLabel . ' - ' . $adminNote) : $reasonLabel;
+
+        $rejSetParts = ["status = 'rejected'"];
+        $rejSetArgs  = [':rid' => $requestId];
+
+        if (isset($reqCols['rejection_category'])) {
+            $rejSetParts[]          = 'rejection_category = :rej_cat';
+            $rejSetArgs[':rej_cat'] = $rejectionCategory;
         }
+        if (isset($reqCols['rejection_reason'])) {
+            $rejSetParts[]             = 'rejection_reason = :rej_reason';
+            $rejSetArgs[':rej_reason'] = $rejectionCategory;
+        }
+        if (isset($reqCols['admin_note'])) {
+            $rejSetParts[]       = 'admin_note = :note';
+            $rejSetArgs[':note'] = $finalNote;
+        }
+
+        $stRej = $pdo->prepare(sprintf(
+            'update sooma_wellness.request_classes set %s where request_id = :rid',
+            implode(', ', $rejSetParts)
+        ));
+        $stRej->execute($rejSetArgs);
 
         $pdo->commit();
         sendJson(200, [
-            'success' => true,
-            'status'  => 'rejected',
-            'message' => 'Private class request rejected.',
+            'success'            => true,
+            'status'             => 'rejected',
+            'rejection_category' => $rejectionCategory,
+            'rejection_reason'   => $rejectionCategory,
+            'message'            => 'Private class request rejected.',
         ]);
     }
 
@@ -353,7 +393,6 @@ try {
     $stInsSched->execute($sArgs);
     $scheduleId = (int) $stInsSched->fetchColumn();
 
-    // Cek paket aktif customer & buat record booking ('confirmed' jika pakai package)
     $rcMeta        = json_decode((string) ($req['rc_json'] ?? '{}'), true) ?: [];
     $reqPayChoice  = strtolower(trim((string) ($rcMeta['payment_type_choice'] ?? $rcMeta['payment_type'] ?? '')));
     $reqUserPkgId  = !empty($rcMeta['user_package_id']) ? (int) $rcMeta['user_package_id'] : 0;

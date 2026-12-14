@@ -161,6 +161,7 @@ $bookingCards = [
 ];
 
 $bookingsList = (array) $dashboardData['bookings'];
+$jsVersion    = @filemtime(__DIR__ . '/assets/js/booking-management.js') ?: '4';
 ?>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -353,9 +354,6 @@ $bookingsList = (array) $dashboardData['bookings'];
                 </label>
                 <select id="rejectionCategory" name="rejection_category" class="receipt-feedback__input">
                     <option value="">-- Select Rejection Category --</option>
-                    <option value="wrong_receipt">Invalid / Wrong Receipt</option>
-                    <option value="insufficient_funds">Insufficient Amount</option>
-                    <option value="schedule_conflict">Schedule Conflict</option>
                 </select>
 
                 <label for="rejectionReason" class="receipt-feedback__label" style="margin-top: 10px;">
@@ -437,5 +435,5 @@ $bookingsList = (array) $dashboardData['bookings'];
 <script type="application/json" id="dashboard-data">
     <?= json_encode($dashboardData, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) ?>
 </script>
-<script src="./assets/js/booking-management.js?v=2"></script>
+<script src="./assets/js/booking-management.js?v=<?= book_e((string) $jsVersion) ?>"></script>
 <?php require_once __DIR__ . '/../includes/footer.php'; ?>

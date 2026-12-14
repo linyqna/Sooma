@@ -80,9 +80,12 @@ $footerMenus = match ($footerType) {
     </footer>
 <?php endif; ?>
 
-<?php if ($footerType === 'customer' && (!empty($_SESSION['user']) || !empty($_SESSION['user_id']))): ?>
-    <link rel="stylesheet" href="<?= htmlspecialchars($assetBase, ENT_QUOTES, 'UTF-8') ?>css/customer-notifications.css?v=1">
-    <script src="<?= htmlspecialchars($assetBase, ENT_QUOTES, 'UTF-8') ?>js/customer-notifications.js?v=1" defer></script>
+<?php if (!in_array($footerType, ['admin', 'instructor'], true) && (!empty($_SESSION['user']) || !empty($_SESSION['user_id']))): ?>
+    <?php $swNotifSid = substr(hash('sha256', session_id() . '|' . (string) ($_SESSION['user']['user_id'] ?? $_SESSION['user_id'] ?? '')), 0, 16); ?>
+    <link rel="stylesheet" href="<?= htmlspecialchars($assetBase, ENT_QUOTES, 'UTF-8') ?>css/customer-notifications.css?v=3">
+    <script src="<?= htmlspecialchars($assetBase, ENT_QUOTES, 'UTF-8') ?>js/customer-notifications.js?v=3"
+            data-sid="<?= htmlspecialchars($swNotifSid, ENT_QUOTES, 'UTF-8') ?>"
+            defer></script>
 <?php endif; ?>
 
 </body>

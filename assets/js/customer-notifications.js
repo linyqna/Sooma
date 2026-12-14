@@ -1,10 +1,13 @@
 (function () {
   'use strict';
 
-  var DISMISSED_KEY = 'sw_dismissed_customer_notifs_v1';
+  var DISMISSED_KEY = 'sw_dismissed_customer_notifs_v2';
   var POLL_INTERVAL_MS = 30000;
 
   var scriptEl = document.currentScript;
+  var sessionToken = (scriptEl && scriptEl.dataset && scriptEl.dataset.sid) ? scriptEl.dataset.sid : 'default';
+  var SESSION_DISMISSED_KEY = 'sw_session_closed_notifs_' + sessionToken;
+
   var apiUrl = '../assets/api/customer-notifications.php';
   if (scriptEl && scriptEl.src) {
     apiUrl = scriptEl.src.replace(/\/js\/customer-notifications\.js(\?.*)?$/, '/api/customer-notifications.php');
@@ -12,8 +15,23 @@
 
   var dock = null;
   var queue = [];
-  var sessionClosedIds = {};
+  var sessionClosedIds = loadSessionClosedMap();
   var countdownTimer = null;
+
+  function loadSessionClosedMap() {
+    try {
+      return JSON.parse(sessionStorage.getItem(SESSION_DISMISSED_KEY) || '{}') || {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function saveSessionClosed(id) {
+    sessionClosedIds[id] = true;
+    try {
+      sessionStorage.setItem(SESSION_DISMISSED_KEY, JSON.stringify(sessionClosedIds));
+    } catch (e) {}
+  }
 
   function getDismissedMap() {
     try {
@@ -31,12 +49,19 @@
     } catch (e) {}
   }
 
-  function isCurrentlyPayingBooking(bookingId) {
-    if (!bookingId) return false;
+  function isCurrentlyOnActionPage(item) {
     var path = window.location.pathname || '';
-    if (!/payment(-private-request)?\.php$/i.test(path)) return false;
     var params = new URLSearchParams(window.location.search || '');
-    return String(params.get('id') || '') === String(bookingId);
+
+    if (item.booking_id && /payment(-private-request)?\.php$/i.test(path)) {
+      return String(params.get('id') || '') === String(item.booking_id);
+    }
+
+    if (/request-private\.php$/i.test(path) && (item.id || '').indexOf('req_rejected_') === 0) {
+      return true;
+    }
+
+    return false;
   }
 
   function escapeHtml(str) {
@@ -66,6 +91,9 @@
     }
     if (type === 'rejected') {
       return '<i class="ph-fill ph-x-circle" aria-hidden="true"></i>';
+    }
+    if (type === 'expired') {
+      return '<i class="ph-fill ph-clock-countdown" aria-hidden="true"></i>';
     }
     return '<i class="ph-fill ph-wallet" aria-hidden="true"></i>';
   }
@@ -122,7 +150,7 @@
           '<p class="sw-toast-msg" id="swToastMsg">' + buildMessageHtml(initialRem) + '</p>' +
         '</div>' +
         '<div class="sw-toast-actions">' +
-          '<a class="sw-toast-cta" href="' + escapeHtml(item.cta_url || '#') + '">' +
+          '<a class="sw-toast-cta" id="swToastCta" href="' + escapeHtml(item.cta_url || '#') + '">' +
             escapeHtml(item.cta_label || 'View') +
           '</a>' +
           '<button type="button" class="sw-toast-close" id="swToastClose" aria-label="Dismiss notification">&times;</button>' +
@@ -133,6 +161,13 @@
     requestAnimationFrame(function () {
       if (card) card.classList.add('is-visible');
     });
+
+    var ctaBtn = document.getElementById('swToastCta');
+    if (ctaBtn) {
+      ctaBtn.addEventListener('click', function () {
+        dismissCurrent();
+      });
+    }
 
     var closeBtn = document.getElementById('swToastClose');
     if (closeBtn) {
@@ -161,7 +196,8 @@
   function dismissCurrent() {
     if (!queue.length) return;
     var current = queue.shift();
-    sessionClosedIds[current.id] = true;
+
+    saveSessionClosed(current.id);
 
     if (!current.persistent) {
       markDismissed(current.id);
@@ -185,7 +221,7 @@
       if (!n || !n.id) return;
       if (sessionClosedIds[n.id]) return;
       if (!n.persistent && dismissed[n.id]) return;
-      if (isCurrentlyPayingBooking(n.booking_id)) return;
+      if (isCurrentlyOnActionPage(n)) return;
 
       var copy = Object.assign({}, n);
       if (typeof n.remaining_seconds === 'number' && n.remaining_seconds > 0) {

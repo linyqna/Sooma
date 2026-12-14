@@ -23,6 +23,12 @@
 
     var MONTHS_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 
+    var REJECTION_CATEGORIES = [
+        { value: 'wrong_receipt', label: 'Invalid / Wrong Receipt', target: 'payment' },
+        { value: 'insufficient_funds', label: 'Insufficient Amount', target: 'payment' },
+        { value: 'schedule_conflict', label: 'Schedule Conflict', target: 'request' }
+    ];
+
     function $(id) { return document.getElementById(id); }
 
     function escapeHtml(str) {
@@ -420,8 +426,75 @@
         if (!item) return false;
         return Boolean(
             item.is_private_request ||
-            (String(item.id || '').indexOf('req-') === 0 && (item.status || 'pending') === 'pending')
+            /^req-/i.test(String(item.id || ''))
         );
+    }
+
+    function resolveSelectedRejectionCategory(item, isPrivateReq) {
+        if (!item) return '';
+        var direct = String(item.rejection_reason || item.rejection_category || '').trim().toLowerCase();
+        if (direct) return direct;
+
+        var note = String(item.admin_note || '').trim().toLowerCase();
+        if (!note) return '';
+
+        if (isPrivateReq) {
+            if (
+                note.indexOf('schedule conflict') !== -1 ||
+                note.indexOf('schedule_conflict') !== -1 ||
+                note.indexOf('bentrok') !== -1
+            ) {
+                return 'schedule_conflict';
+            }
+            return '';
+        }
+
+        if (
+            note.indexOf('invalid / wrong receipt') !== -1 ||
+            note.indexOf('wrong_receipt') !== -1 ||
+            note.indexOf('wrong receipt') !== -1
+        ) {
+            return 'wrong_receipt';
+        }
+        if (
+            note.indexOf('insufficient amount') !== -1 ||
+            note.indexOf('insufficient_funds') !== -1 ||
+            note.indexOf('insufficient') !== -1
+        ) {
+            return 'insufficient_funds';
+        }
+        return '';
+    }
+
+    function syncRejectionCategoryOptions(isPrivateReq, selectedValue) {
+        if (!categoryInput) return;
+
+        var targetType = isPrivateReq ? 'request' : 'payment';
+        var allowedOptions = REJECTION_CATEGORIES.filter(function (opt) {
+            return opt.target === targetType;
+        });
+
+        categoryInput.innerHTML = '';
+
+        var defaultOpt = document.createElement('option');
+        defaultOpt.value = '';
+        defaultOpt.textContent = '-- Select Rejection Category --';
+        categoryInput.appendChild(defaultOpt);
+
+        allowedOptions.forEach(function (opt) {
+            var optionEl = document.createElement('option');
+            optionEl.value = opt.value;
+            optionEl.textContent = opt.label;
+            optionEl.setAttribute('data-for', opt.target);
+            categoryInput.appendChild(optionEl);
+        });
+
+        var normalizedVal = String(selectedValue || '').trim().toLowerCase();
+        var isAllowedVal = allowedOptions.some(function (opt) {
+            return opt.value === normalizedVal;
+        });
+
+        categoryInput.value = isAllowedVal ? normalizedVal : '';
     }
 
     function isPackagePaymentItem(item) {
@@ -516,12 +589,12 @@
         }
 
         if (categoryInput) {
-            categoryInput.value = item.rejection_reason || '';
+            syncRejectionCategoryOptions(isPrivateReq, resolveSelectedRejectionCategory(item, isPrivateReq));
             categoryInput.classList.remove('is-invalid');
         }
 
         if (reasonInput) {
-            reasonInput.value = item.admin_note || item.rejection_reason || '';
+            reasonInput.value = item.admin_note || '';
             reasonInput.classList.remove('is-invalid');
             reasonInput.placeholder = isPrivateReq
                 ? 'e.g., Schedule conflict, coach unavailable, or approval notes...'
@@ -684,8 +757,12 @@
             var category = categoryInput ? categoryInput.value.trim() : '';
             var reason = reasonInput ? reasonInput.value.trim() : '';
             var wasPrivateReq = isPrivateRequestItem(bookings[id]);
+            var expectedTarget = wasPrivateReq ? 'request' : 'payment';
+            var isValidCategory = REJECTION_CATEGORIES.some(function (opt) {
+                return opt.value === category && opt.target === expectedTarget;
+            });
 
-            if (!category) {
+            if (!category || !isValidCategory) {
                 if (categoryInput) {
                     categoryInput.classList.add('is-invalid');
                     categoryInput.focus();
@@ -724,6 +801,7 @@
 
                 if (bookings[id]) {
                     bookings[id].rejection_reason = category;
+                    bookings[id].rejection_category = category;
                 }
                 setBookingStatus(id, 'rejected', reason);
                 render();

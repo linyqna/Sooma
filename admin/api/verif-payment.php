@@ -51,11 +51,21 @@ $status    = strtolower(trim((string) ($_POST['status'] ?? '')));
 $note      = trim((string) ($_POST['note'] ?? ''));
 $rawReason = strtolower(trim((string) ($_POST['rejection_category'] ?? $_POST['reject_category'] ?? $_POST['reason'] ?? '')));
 
+$reqMatches   = [];
+$isPrivateReq = (bool) preg_match('/^req-(\d+)$/i', $rawId, $reqMatches);
+
 $allowedReasons = [
     'wrong_receipt'      => 'Invalid / Wrong Receipt',
     'insufficient_funds' => 'Insufficient Amount',
     'schedule_conflict'  => 'Schedule Conflict',
 ];
+
+$allowedReasonsForType = $isPrivateReq
+    ? ['schedule_conflict' => 'Schedule Conflict']
+    : [
+        'wrong_receipt'      => 'Invalid / Wrong Receipt',
+        'insufficient_funds' => 'Insufficient Amount',
+    ];
 
 $reasonKey = '';
 if ($status === 'rejected') {
@@ -63,7 +73,7 @@ if ($status === 'rejected') {
         $reasonKey = $rawReason;
     } elseif (str_contains($rawReason, 'nota') || str_contains($rawReason, 'receipt')) {
         $reasonKey = 'wrong_receipt';
-    } elseif (str_contains($rawReason, 'dana') || str_contains($rawReason, 'fund') || str_contains($rawReason, 'kurang')) {
+    } elseif (str_contains($rawReason, 'dana') || str_contains($rawReason, 'fund') || str_contains($rawReason, 'kurang') || str_contains($rawReason, 'insufficient')) {
         $reasonKey = 'insufficient_funds';
     } elseif (str_contains($rawReason, 'jadwal') || str_contains($rawReason, 'schedule') || str_contains($rawReason, 'bentrok') || str_contains($rawReason, 'conflict')) {
         $reasonKey = 'schedule_conflict';
@@ -74,8 +84,13 @@ if ($rawId === '' || !in_array($status, ['confirmed', 'rejected'], true)) {
     sendJson(422, ['success' => false, 'message' => 'Invalid request parameters.']);
 }
 
-if ($status === 'rejected' && $reasonKey === '') {
-    sendJson(422, ['success' => false, 'message' => 'Please select a valid payment rejection category.']);
+if ($status === 'rejected' && ($reasonKey === '' || !isset($allowedReasonsForType[$reasonKey]))) {
+    sendJson(422, [
+        'success' => false,
+        'message' => $isPrivateReq
+            ? 'Please select a valid private request rejection category (Schedule Conflict).'
+            : 'Please select a valid payment rejection category.',
+    ]);
 }
 
 function getTableColumns(PDO $pdo, string $schema, string $table): array
@@ -94,11 +109,12 @@ try {
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     $pdo->exec('set search_path to sooma_wellness, public');
 
-    if (preg_match('/^req-(\d+)$/i', $rawId, $matches)) {
-        $requestId = (int) $matches[1];
+    if ($isPrivateReq) {
+        $requestId = (int) $reqMatches[1];
 
         try {
             $pdo->exec('alter table sooma_wellness.request_classes add column if not exists admin_note text');
+            $pdo->exec('alter table sooma_wellness.request_classes add column if not exists rejection_category text');
         } catch (Throwable $ddlEx) {
         }
 
@@ -140,28 +156,38 @@ try {
         }
 
         if ($status === 'rejected') {
-            $reasonText = $note !== '' ? $note : ($allowedReasons[$reasonKey] ?? $rawReason);
-            if (isset($reqCols['admin_note'])) {
-                $upd = $pdo->prepare("
-                    update sooma_wellness.request_classes
-                       set status = 'rejected',
-                           admin_note = :reason
-                     where request_id = :rid
-                ");
-                $upd->execute([':reason' => $reasonText, ':rid' => $requestId]);
-            } else {
-                $upd = $pdo->prepare("
-                    update sooma_wellness.request_classes
-                       set status = 'rejected'
-                     where request_id = :rid
-                ");
-                $upd->execute([':rid' => $requestId]);
+            $reasonLabel = $allowedReasonsForType[$reasonKey] ?? 'Schedule Conflict';
+            $finalNote   = $note !== '' ? ($reasonLabel . ' - ' . $note) : $reasonLabel;
+
+            $rejSetParts = ["status = 'rejected'"];
+            $rejSetArgs  = [':rid' => $requestId];
+
+            if (isset($reqCols['rejection_category'])) {
+                $rejSetParts[]          = 'rejection_category = :rej_cat';
+                $rejSetArgs[':rej_cat'] = $reasonKey;
             }
+            if (isset($reqCols['rejection_reason'])) {
+                $rejSetParts[]             = 'rejection_reason = :rej_reason';
+                $rejSetArgs[':rej_reason'] = $reasonKey;
+            }
+            if (isset($reqCols['admin_note'])) {
+                $rejSetParts[]       = 'admin_note = :note';
+                $rejSetArgs[':note'] = $finalNote;
+            }
+
+            $upd = $pdo->prepare(sprintf(
+                'update sooma_wellness.request_classes set %s where request_id = :rid',
+                implode(', ', $rejSetParts)
+            ));
+            $upd->execute($rejSetArgs);
 
             $pdo->commit();
             sendJson(200, [
-                'success' => true,
-                'message' => 'Private class request rejected.',
+                'success'            => true,
+                'status'             => 'rejected',
+                'rejection_category' => $reasonKey,
+                'rejection_reason'   => $reasonKey,
+                'message'            => 'Private class request rejected.',
             ]);
         }
 
@@ -552,6 +578,9 @@ try {
             if (isset($payCols['rejection_reason'])) {
                 $paySet[] = 'rejection_reason = null';
             }
+            if (isset($payCols['rejection_category'])) {
+                $paySet[] = 'rejection_category = null';
+            }
             if (isset($payCols['admin_note'])) {
                 $paySet[] = 'admin_note = null';
             }
@@ -569,7 +598,7 @@ try {
         ]);
     }
 
-    $reasonLabel = $allowedReasons[$reasonKey] ?? $rawReason;
+    $reasonLabel = $allowedReasonsForType[$reasonKey] ?? $rawReason;
     $finalNote   = $note !== '' ? ($reasonLabel . ' - ' . $note) : $reasonLabel;
     $canReupload = in_array($reasonKey, ['wrong_receipt', 'insufficient_funds'], true);
 
@@ -594,6 +623,10 @@ try {
             $paySet[]          = 'rejection_reason = :reason';
             $payArgs[':reason'] = $reasonKey;
         }
+        if (isset($payCols['rejection_category'])) {
+            $paySet[]           = 'rejection_category = :rej_cat';
+            $payArgs[':rej_cat'] = $reasonKey;
+        }
         if (isset($payCols['admin_note'])) {
             $paySet[]        = 'admin_note = :note';
             $payArgs[':note'] = $finalNote;
@@ -615,6 +648,11 @@ try {
             $insCols[]          = 'rejection_reason';
             $insVals[]          = ':reason';
             $insArgs[':reason'] = $reasonKey;
+        }
+        if (isset($payCols['rejection_category'])) {
+            $insCols[]           = 'rejection_category';
+            $insVals[]           = ':rej_cat';
+            $insArgs[':rej_cat'] = $reasonKey;
         }
         if (isset($payCols['admin_note'])) {
             $insCols[]        = 'admin_note';
@@ -639,13 +677,14 @@ try {
 
     $pdo->commit();
     sendJson(200, [
-        'success'          => true,
-        'booking_id'       => $bookingId,
-        'status'           => 'payment_rejected',
-        'rejection_reason' => $reasonKey,
-        'retry_url'        => 'payment.php?id=' . $bookingId,
-        'can_reupload'     => $canReupload,
-        'message'          => ($reasonKey === 'wrong_receipt')
+        'success'            => true,
+        'booking_id'         => $bookingId,
+        'status'             => 'payment_rejected',
+        'rejection_category' => $reasonKey,
+        'rejection_reason'   => $reasonKey,
+        'retry_url'          => 'payment.php?id=' . $bookingId,
+        'can_reupload'       => $canReupload,
+        'message'            => ($reasonKey === 'wrong_receipt')
             ? 'Upload payment receipt yang bener'
             : $finalNote,
     ]);

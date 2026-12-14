@@ -33,6 +33,12 @@ $stmt = $pdo->prepare("
            coalesce(nullif(trim(to_jsonb(rc)->>'preferred_coach'), ''), 'Any Available Coach') as preferred_coach,
            coalesce((to_jsonb(rc)->>'attendee_count')::int, 1) as attendee_count,
            coalesce(to_jsonb(rc)->>'admin_note', '') as admin_note,
+           coalesce(
+               nullif(trim(to_jsonb(rc)->>'rejection_category'), ''),
+               nullif(trim(to_jsonb(rc)->>'rejection_reason'), ''),
+               nullif(trim(to_jsonb(rc)->>'reject_reason'), ''),
+               ''
+           ) as rejection_category,
            mc.class_name,
            mc.price,
            b_link.booking_id as linked_booking_id,
@@ -107,7 +113,14 @@ foreach ($dbRows as $r) {
                 $showTxCta = true;
             }
         } elseif ($rawStatus === 'rejected') {
-            $label = 'Rejected';
+            $rejectCategory = strtolower(trim((string) ($r['rejection_category'] ?? '')));
+            $adminNoteLower = strtolower(trim((string) ($r['admin_note'] ?? '')));
+            $isScheduleConflict = in_array($rejectCategory, ['schedule_conflict', 'schedule conflict', 'conflict_schedule', 'conflict schedule'], true)
+                || ($rejectCategory === '' && (str_contains($adminNoteLower, 'schedule conflict') || str_contains($adminNoteLower, 'conflict schedule')));
+
+            $label = $isScheduleConflict
+                ? 'Rejected (Schedule Conflict — Renew your schedule in Renew Schedule)'
+                : 'Rejected';
         } elseif ($rawStatus === 'cancelled') {
             $label = 'Cancelled';
         } else {
@@ -122,6 +135,7 @@ foreach ($dbRows as $r) {
         'linked_booking_id' => (int) ($r['linked_booking_id'] ?? 0),
         'status'            => $tabKey,
         'status_label'      => $label,
+        'is_rejected'       => ($rawStatus === 'rejected'),
         'show_tx_cta'       => $showTxCta,
         'date'              => (string) $r['date'],
         'time_start'        => (string) $r['time_start'],
@@ -301,11 +315,19 @@ $navbar_profile_href = 'profile.php';
                                 <div class="txn-action">
                                     <span class="txn-action__label">Action</span>
 
-                                    <div class="txn-action__buttons">
+                                    <div class="txn-action__buttons" style="display: flex; flex-direction: column; gap: 8px;">
+                                        <?php if (!empty($req['is_rejected'])): ?>
+                                            <a href="request-private.php?renew_id=<?= (int) $req['id'] ?>"
+                                                class="btn-show-details"
+                                                style="text-decoration: none; text-align: center;">
+                                                Renew Schedule
+                                            </a>
+                                        <?php endif; ?>
+
                                         <?php if ($req['show_tx_cta']): ?>
                                             <a href="profile-transaction.php?tab=unpaid"
                                                 class="btn-show-details"
-                                                style="text-decoration: none;">
+                                                style="text-decoration: none; text-align: center;">
                                                 My Transaction
                                             </a>
                                         <?php endif; ?>

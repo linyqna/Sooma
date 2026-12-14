@@ -361,7 +361,49 @@ if ($userId > 0) {
 $classesList = rp_fetch_classes_list();
 $coachesList = rp_fetch_coaches_list();
 
-function rp_attendee_card(int|string $idx, array $a, bool $removable): void
+$renewId        = (int) ($_GET['renew_id'] ?? 0);
+$isRenewMode    = false;
+$renewRequestId = 0;
+$renewCode      = '';
+$renewRow       = null;
+$renewMeta      = [];
+
+if ($renewId > 0 && $userId > 0) {
+    try {
+        $pdo = bd_pdo();
+        $stRenew = $pdo->prepare("
+            select rc.*,
+                   to_jsonb(rc) as rc_json,
+                   mc.class_name as master_class_name
+              from sooma_wellness.request_classes rc
+              join sooma_wellness.customers c on c.customer_id = rc.customer_id
+              join sooma_wellness.master_classes mc on mc.class_id = rc.class_id
+             where rc.request_id = :rid
+               and c.user_id = :uid
+               and lower(coalesce(rc.status, '')) = 'rejected'
+             limit 1
+        ");
+        $stRenew->execute([
+            ':rid' => $renewId,
+            ':uid' => $userId,
+        ]);
+        $renewRow = $stRenew->fetch(PDO::FETCH_ASSOC) ?: null;
+    } catch (Throwable $ignore) {
+        $renewRow = null;
+    }
+
+    if (!$renewRow) {
+        header('Location: profile-private-request.php?tab=history');
+        exit;
+    }
+
+    $isRenewMode    = true;
+    $renewRequestId = (int) $renewRow['request_id'];
+    $renewCode      = '#REQ-' . str_pad((string) $renewRequestId, 4, '0', STR_PAD_LEFT);
+    $renewMeta      = json_decode((string) ($renewRow['rc_json'] ?? '{}'), true) ?: [];
+}
+
+function rp_attendee_card(int|string $idx, array $a, bool $removable, bool $isDisabled = false): void
 {
     $i = (string) $idx;
     if ($i === '0') {
@@ -371,7 +413,8 @@ function rp_attendee_card(int|string $idx, array $a, bool $removable): void
         $number = ctype_digit($i) ? (int) $idx + 1 : '';
         $title = $number ? 'Attendee ' . $number : 'Attendee';
     }
-    $bodyId = "rp-attendee-body-{$i}";
+    $bodyId  = "rp-attendee-body-{$i}";
+    $disAttr = $isDisabled ? ' disabled' : '';
 ?>
     <div class="bd-attendee" data-attendee>
         <div class="bd-attendee__head">
@@ -380,7 +423,7 @@ function rp_attendee_card(int|string $idx, array $a, bool $removable): void
                 <i class="ph ph-user"></i>
                 <span class="js-attendee-title"><?= e($title) ?></span>
             </button>
-            <?php if ($removable): ?>
+            <?php if ($removable && !$isDisabled): ?>
                 <button type="button" class="bd-attendee__remove" data-remove-attendee aria-label="Remove attendee">
                     <i class="bi bi-x-lg"></i>
                 </button>
@@ -393,24 +436,24 @@ function rp_attendee_card(int|string $idx, array $a, bool $removable): void
                     <label class="bd-label" for="a<?= e($i) ?>-name">Name</label>
                     <input type="text" class="bd-input"
                         id="a<?= e($i) ?>-name" name="attendees[<?= e($i) ?>][name]"
-                        value="<?= e($a['name'] ?? '') ?>" required data-attendee-name>
+                        value="<?= e($a['name'] ?? '') ?>" required data-attendee-name<?= $disAttr ?>>
                 </div>
                 <div class="bd-field">
                     <label class="bd-label" for="a<?= e($i) ?>-phone">Phone number</label>
                     <input type="tel" inputmode="tel" class="bd-input"
                         id="a<?= e($i) ?>-phone" name="attendees[<?= e($i) ?>][phone]"
-                        value="<?= e($a['phone'] ?? '') ?>" placeholder="08xxxxxxxxxx" required>
+                        value="<?= e($a['phone'] ?? '') ?>" placeholder="08xxxxxxxxxx" required<?= $disAttr ?>>
                 </div>
                 <div class="bd-field">
                     <label class="bd-label" for="a<?= e($i) ?>-email">Email</label>
                     <input type="email" class="bd-input"
                         id="a<?= e($i) ?>-email" name="attendees[<?= e($i) ?>][email]"
-                        value="<?= e($a['email'] ?? '') ?>" required>
+                        value="<?= e($a['email'] ?? '') ?>" required<?= $disAttr ?>>
                 </div>
                 <div class="bd-field">
                     <label class="bd-label" for="a<?= e($i) ?>-medical">Medical Condition</label>
                     <textarea class="bd-input bd-input--area" id="a<?= e($i) ?>-medical"
-                        name="attendees[<?= e($i) ?>][medical]" placeholder="(Optional)"><?= e($a['medical'] ?? '') ?></textarea>
+                        name="attendees[<?= e($i) ?>][medical]" placeholder="(Optional)"<?= $disAttr ?>><?= e($a['medical'] ?? '') ?></textarea>
                 </div>
                 <label class="bd-check">
                     <input type="checkbox"
@@ -418,7 +461,7 @@ function rp_attendee_card(int|string $idx, array $a, bool $removable): void
                         value="1"
                         data-not-pregnant
                         aria-required="true"
-                        <?= !empty($a['not_pregnant']) ? 'checked' : '' ?> required>
+                        <?= !empty($a['not_pregnant']) ? 'checked' : '' ?> required<?= $disAttr ?>>
                     <span class="bd-check__box" aria-hidden="true">
                         <i class="ph ph-square"></i>
                         <i class="ph ph-check-square"></i>
@@ -439,16 +482,33 @@ $defaultAttendees = [[
     'not_pregnant' => '',
 ]];
 
-$studioTz    = new DateTimeZone('Asia/Jakarta');
-$todayObj    = new DateTimeImmutable('today', $studioTz);
-$minDateObj  = $todayObj->modify('+1 day');
-$maxDateObj  = $todayObj->modify('+7 days');
-$minDate     = $minDateObj->format('Y-m-d');
-$maxDate     = $maxDateObj->format('Y-m-d');
-$activeClass = $classesList[0];
-$initDateObj = $minDateObj;
+$studioTz   = new DateTimeZone('Asia/Jakarta');
+$todayObj   = new DateTimeImmutable('today', $studioTz);
+$minDateObj = $todayObj->modify('+1 day');
+$maxDateObj = $todayObj->modify('+7 days');
+$minDate    = $minDateObj->format('Y-m-d');
+$maxDate    = $maxDateObj->format('Y-m-d');
 
-$initTargetProg = rp_normalize_program((string) ($activeClass['category'] ?? $activeClass['class_name'] ?? ''));
+$activeClass = $classesList[0];
+if ($isRenewMode && $renewRow) {
+    foreach ($classesList as $clsItem) {
+        if ((int) ($clsItem['class_id'] ?? 0) === (int) $renewRow['class_id']) {
+            $activeClass = $clsItem;
+            break;
+        }
+    }
+}
+
+$selectedDate = $minDate;
+if ($isRenewMode && !empty($renewRow['preferred_date'])) {
+    $prevDate = trim((string) $renewRow['preferred_date']);
+    if ($prevDate >= $minDate && $prevDate <= $maxDate) {
+        $selectedDate = $prevDate;
+    }
+}
+$initDateObj = new DateTimeImmutable($selectedDate, $studioTz);
+
+$initTargetProg   = rp_normalize_program((string) ($activeClass['category'] ?? $activeClass['class_name'] ?? ''));
 $defaultCoachName = '';
 foreach ($coachesList as $coachItem) {
     $cProg = (string) ($coachItem['program'] ?? 'all');
@@ -458,12 +518,79 @@ foreach ($coachesList as $coachItem) {
     }
 }
 
-$timeSlots     = ['07:00', '08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00', '18:00', '19:00'];
-$defaultSlot   = '10:00';
-$defaultEndDt  = (new DateTimeImmutable($minDate . ' ' . $defaultSlot, $studioTz))->modify('+1 hour');
+$selectedLevel     = 'Beginner';
+$selectedNotes     = '';
+$selectedPayMethod = 'dropin';
+$selectedPkgId     = 0;
+
+if ($isRenewMode && $renewRow) {
+    $rawCoach = trim((string) ($renewMeta['preferred_coach'] ?? ''));
+    if ($rawCoach !== '') {
+        $defaultCoachName = trim((string) preg_replace('/^coach\s+/i', '', $rawCoach));
+    }
+
+    $rawLvl = ucfirst(strtolower(trim((string) ($renewMeta['level'] ?? 'Beginner'))));
+    if (in_array($rawLvl, ['Beginner', 'Intermediate', 'Advanced'], true)) {
+        $selectedLevel = $rawLvl;
+    }
+
+    $selectedNotes = trim((string) ($renewMeta['special_notes'] ?? ''));
+
+    $rawPay = strtolower(trim((string) ($renewMeta['payment_method'] ?? 'dropin')));
+    if (in_array($rawPay, ['dropin', 'package'], true)) {
+        $selectedPayMethod = $rawPay;
+    }
+
+    $selectedPkgId = (int) ($renewMeta['user_package_id'] ?? $renewMeta['package_id'] ?? $renewMeta['customer_package_id'] ?? 0);
+
+    $rawAttendees   = $renewMeta['attendees_data'] ?? [];
+    $savedAttendees = is_array($rawAttendees)
+        ? $rawAttendees
+        : (is_string($rawAttendees) ? (json_decode($rawAttendees, true) ?: []) : []);
+
+    if (is_array($savedAttendees) && !empty($savedAttendees)) {
+        $defaultAttendees = [];
+        foreach ($savedAttendees as $att) {
+            if (!is_array($att)) {
+                continue;
+            }
+            $defaultAttendees[] = [
+                'name'         => is_scalar($att['name'] ?? null) ? (string) $att['name'] : '',
+                'phone'        => is_scalar($att['phone'] ?? null) ? (string) $att['phone'] : '',
+                'email'        => is_scalar($att['email'] ?? null) ? (string) $att['email'] : '',
+                'medical'      => is_scalar($att['medical'] ?? null) ? (string) $att['medical'] : '',
+                'not_pregnant' => '1',
+            ];
+        }
+    } else {
+        $defaultAttendees[0]['medical']      = trim((string) ($renewRow['medical_notes'] ?? ''));
+        $defaultAttendees[0]['not_pregnant'] = '1';
+    }
+}
+
+$coachExistsInOptions = false;
+foreach ($coachesList as $coachItem) {
+    if ($coachItem['name'] === $defaultCoachName) {
+        $coachExistsInOptions = true;
+        break;
+    }
+}
+
+$timeSlots   = ['07:00', '08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00', '18:00', '19:00'];
+$defaultSlot = '10:00';
+if ($isRenewMode && !empty($renewRow['preferred_time'])) {
+    $prevTime = substr(trim((string) $renewRow['preferred_time']), 0, 5);
+    if (in_array($prevTime, $timeSlots, true)) {
+        $defaultSlot = $prevTime;
+    }
+}
+$defaultEndDt  = (new DateTimeImmutable($selectedDate . ' ' . $defaultSlot, $studioTz))->modify('+1 hour');
 $initTimeRange = str_replace(':', '.', $defaultSlot) . ' - ' . $defaultEndDt->format('H.i') . ' WIB';
 
-$initAttendeeCount = count($defaultAttendees);
+$initAttendeeCount       = count($defaultAttendees);
+$initUnitPrice           = (int) $activeClass['price'];
+$initSubtotal            = $initUnitPrice * $initAttendeeCount;
+$initTotal               = $selectedPayMethod === 'package' ? 0 : $initSubtotal;
 $compatiblePackagesCount = 0;
 $earliestCompatiblePkgId = '';
 foreach ($packages as $pkg) {
@@ -490,12 +617,12 @@ $resTitle     = (string) ($lastSubmitted['class_name'] ?? $activeClass['class_na
 $resDate      = (string) ($lastSubmitted['date_readable'] ?? $initDateObj->format('l, j F Y'));
 $resTime      = (string) ($lastSubmitted['time_readable'] ?? $initTimeRange);
 $resCoach     = (string) ($lastSubmitted['coach'] ?? ($defaultCoachName !== '' ? $defaultCoachName : '-'));
-$resLevel     = (string) ($lastSubmitted['level'] ?? 'Beginner');
-$resPeople    = (string) ($lastSubmitted['people_text'] ?? '1 Person');
+$resLevel     = (string) ($lastSubmitted['level'] ?? $selectedLevel);
+$resPeople    = (string) ($lastSubmitted['people_text'] ?? ($initAttendeeCount . ($initAttendeeCount === 1 ? ' Person' : ' People')));
 $resParts     = (string) ($lastSubmitted['participants'] ?? $currentUser['name']);
 $resLeadPhone = (string) ($lastSubmitted['lead_phone'] ?? $currentUser['phone']);
 
-$pageTitle  = 'Request Private Session';
+$pageTitle  = $isRenewMode ? 'Renew Private Schedule' : 'Request Private Session';
 $bodyClass  = 'booking-detail-page request-private-page';
 $headerType = 'customer';
 $headerLogo = 'black';
@@ -510,14 +637,28 @@ require __DIR__ . '/../includes/header.php';
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caladea:ital@0;1&display=swap">
 <link rel="stylesheet" href="../assets/css/booking-detail.css">
 <link rel="stylesheet" href="../assets/css/request-private.css">
+<style>
+    .is-renew-mode .bd-input:disabled,
+    .is-renew-mode .bd-add:disabled {
+        opacity: 0.65;
+        cursor: not-allowed;
+        background-color: #f3f1ed;
+    }
+
+    .is-renew-mode .bd-pay__opt input:disabled + .bd-pay__card,
+    .is-renew-mode .bd-package input:disabled + .bd-package__card {
+        opacity: 0.65;
+        cursor: not-allowed;
+    }
+</style>
 
 <main class="bd-page">
-    <a href="<?= e($timetableUrl) ?>" class="bd-back">
+    <a href="<?= e($isRenewMode ? 'profile-private-request.php?tab=history' : $timetableUrl) ?>" class="bd-back">
         <span class="bd-back__icon"><i class="bi bi-chevron-left"></i></span>
-        <span>Timetable</span>
+        <span><?= $isRenewMode ? 'My Request' : 'Timetable' ?></span>
     </a>
 
-    <h1 class="bd-title">Request Private Session</h1>
+    <h1 class="bd-title"><?= $isRenewMode ? 'Renew Private Schedule' : 'Request Private Session' ?></h1>
 
     <div class="bd-layout" id="rp-success-view" <?= $showSuccessOnLoad ? '' : ' hidden' ?>>
         <div class="bd-left">
@@ -618,7 +759,16 @@ require __DIR__ . '/../includes/header.php';
         </aside>
     </div>
 
-    <form id="rp-form" data-max="4" data-endpoint="../assets/api/submit-private-request.php" novalidate <?= $showSuccessOnLoad ? ' hidden' : '' ?>>
+    <form id="rp-form"
+        class="<?= $isRenewMode ? 'is-renew-mode' : '' ?>"
+        data-renew-mode="<?= $isRenewMode ? '1' : '0' ?>"
+        data-max="4"
+        data-endpoint="../assets/api/submit-private-request.php"
+        novalidate <?= $showSuccessOnLoad ? ' hidden' : '' ?>>
+        <?php if ($isRenewMode): ?>
+            <input type="hidden" name="renew_request_id" value="<?= (int) $renewRequestId ?>">
+        <?php endif; ?>
+
         <div class="bd-layout">
             <div class="bd-left">
 
@@ -627,6 +777,12 @@ require __DIR__ . '/../includes/header.php';
                     <p class="bd-section__hint">
                         Choose your preferred class, day & date, time slot, coach, and level for your private session.
                     </p>
+
+                    <?php if ($isRenewMode): ?>
+                        <div class="bd-alert" style="margin-bottom: 16px;">
+                            <strong>Renew Schedule (<?= e($renewCode) ?>):</strong> You can only change <strong>Preferred Day &amp; Date</strong> and <strong>Preferred Time</strong>. Other details are locked from your previous request.
+                        </div>
+                    <?php endif; ?>
 
                     <div class="bd-attendee" data-rp-card>
                         <div class="bd-attendee__head">
@@ -641,7 +797,7 @@ require __DIR__ . '/../includes/header.php';
                             <div class="bd-attendee__body">
                                 <div class="bd-field">
                                     <label class="bd-label" for="rp-class">Class Program</label>
-                                    <select class="bd-input rp-select" id="rp-class" name="class_index" required>
+                                    <select class="bd-input rp-select" id="rp-class" name="class_index" required<?= $isRenewMode ? ' disabled' : '' ?>>
                                         <?php foreach ($classesList as $idx => $cls): ?>
                                             <option value="<?= (int) $idx ?>"
                                                 data-class-id="<?= (int) ($cls['class_id'] ?? ($idx + 1)) ?>"
@@ -649,7 +805,8 @@ require __DIR__ . '/../includes/header.php';
                                                 data-category="<?= e($cls['category']) ?>"
                                                 data-level="<?= e($cls['level']) ?>"
                                                 data-price="<?= (int) $cls['price'] ?>"
-                                                data-image="<?= e($cls['image']) ?>">
+                                                data-image="<?= e($cls['image']) ?>"
+                                                <?= ((int) ($cls['class_id'] ?? 0) === (int) $activeClass['class_id']) ? 'selected' : '' ?>>
                                                 <?= e($cls['class_name']) ?> (Rp<?= number_format((int) $cls['price'], 0, '.', ',') ?> / person)
                                             </option>
                                         <?php endforeach; ?>
@@ -667,7 +824,7 @@ require __DIR__ . '/../includes/header.php';
                                             name="preferred_date"
                                             min="<?= e($minDate) ?>"
                                             max="<?= e($maxDate) ?>"
-                                            value="<?= e($minDate) ?>"
+                                            value="<?= e($selectedDate) ?>"
                                             required>
                                         <div class="rp-day-hint" id="rp-day-display">
                                             Day: <strong><?= e($initDateObj->format('l')) ?></strong>
@@ -690,13 +847,19 @@ require __DIR__ . '/../includes/header.php';
                                 <div class="rp-grid-2">
                                     <div class="bd-field">
                                         <label class="bd-label" for="rp-coach">Preferred Coach</label>
-                                        <select class="bd-input rp-select" id="rp-coach" name="preferred_coach" required>
-                                            <?php if (empty($coachesList)): ?>
+                                        <select class="bd-input rp-select" id="rp-coach" name="preferred_coach" required<?= $isRenewMode ? ' disabled' : '' ?>>
+                                            <?php if ($isRenewMode && $defaultCoachName !== '' && !$coachExistsInOptions): ?>
+                                                <option value="<?= e($defaultCoachName) ?>" selected>
+                                                    <?= e(strcasecmp($defaultCoachName, 'Any Available Coach') === 0 ? $defaultCoachName : 'Coach ' . $defaultCoachName) ?>
+                                                </option>
+                                            <?php endif; ?>
+
+                                            <?php if (empty($coachesList) && !($isRenewMode && $defaultCoachName !== '')): ?>
                                                 <option value="" disabled selected>No coach available</option>
                                             <?php else: ?>
                                                 <?php foreach ($coachesList as $coachItem):
-                                                    $cProg = (string) ($coachItem['program'] ?? 'all');
-                                                    $cCompat = ($cProg === 'all' || !in_array($initTargetProg, ['reformer_pilates', 'regular_yoga'], true) || $cProg === $initTargetProg);
+                                                    $cProg     = (string) ($coachItem['program'] ?? 'all');
+                                                    $cCompat   = ($cProg === 'all' || !in_array($initTargetProg, ['reformer_pilates', 'regular_yoga'], true) || $cProg === $initTargetProg);
                                                     $cSelected = ($defaultCoachName !== '' && $coachItem['name'] === $defaultCoachName);
                                                 ?>
                                                     <option value="<?= e($coachItem['name']) ?>"
@@ -712,10 +875,10 @@ require __DIR__ . '/../includes/header.php';
 
                                     <div class="bd-field">
                                         <label class="bd-label" for="rp-level">Level</label>
-                                        <select class="bd-input rp-select" id="rp-level" name="level" required>
-                                            <option value="Beginner" selected>Beginner</option>
-                                            <option value="Intermediate">Intermediate</option>
-                                            <option value="Advanced">Advanced</option>
+                                        <select class="bd-input rp-select" id="rp-level" name="level" required<?= $isRenewMode ? ' disabled' : '' ?>>
+                                            <option value="Beginner" <?= $selectedLevel === 'Beginner' ? 'selected' : '' ?>>Beginner</option>
+                                            <option value="Intermediate" <?= $selectedLevel === 'Intermediate' ? 'selected' : '' ?>>Intermediate</option>
+                                            <option value="Advanced" <?= $selectedLevel === 'Advanced' ? 'selected' : '' ?>>Advanced</option>
                                         </select>
                                     </div>
                                 </div>
@@ -725,7 +888,7 @@ require __DIR__ . '/../includes/header.php';
                                     <textarea class="bd-input bd-input--area"
                                         id="rp-notes"
                                         name="notes"
-                                        placeholder="(Optional) e.g. Beginner friendly, posture correction, or rehab focus"></textarea>
+                                        placeholder="(Optional) e.g. Beginner friendly, posture correction, or rehab focus"<?= $isRenewMode ? ' disabled' : '' ?>><?= e($selectedNotes) ?></textarea>
                                 </div>
                             </div>
                         </div>
@@ -740,11 +903,11 @@ require __DIR__ . '/../includes/header.php';
 
                     <div id="rp-attendee-list">
                         <?php foreach ($defaultAttendees as $i => $a) {
-                            rp_attendee_card($i, $a, $i > 0);
+                            rp_attendee_card($i, $a, $i > 0, $isRenewMode);
                         } ?>
                     </div>
 
-                    <button type="button" class="bd-add" id="rp-add-attendee">
+                    <button type="button" class="bd-add" id="rp-add-attendee"<?= $isRenewMode ? ' disabled' : '' ?>>
                         + Add Attendee
                     </button>
                 </section>
@@ -753,7 +916,8 @@ require __DIR__ . '/../includes/header.php';
                     <h2 class="bd-section__title">Payment Method</h2>
                     <div class="bd-pay" role="radiogroup" aria-label="Payment method">
                         <label class="bd-pay__opt">
-                            <input type="radio" name="payment_method" value="dropin" checked>
+                            <input type="radio" name="payment_method" value="dropin"
+                                <?= $selectedPayMethod === 'dropin' ? 'checked' : '' ?><?= $isRenewMode ? ' disabled' : '' ?>>
                             <span class="bd-pay__card">
                                 <i class="bi bi-cash-stack bd-pay__icon"></i>
                                 Drop-in / After Approval
@@ -761,7 +925,8 @@ require __DIR__ . '/../includes/header.php';
                         </label>
 
                         <label class="bd-pay__opt">
-                            <input type="radio" name="payment_method" value="package">
+                            <input type="radio" name="payment_method" value="package"
+                                <?= $selectedPayMethod === 'package' ? 'checked' : '' ?><?= $isRenewMode ? ' disabled' : '' ?>>
                             <span class="bd-pay__card">
                                 <i class="bi bi-inbox-fill bd-pay__icon"></i>
                                 Package Plan
@@ -769,10 +934,12 @@ require __DIR__ . '/../includes/header.php';
                         </label>
                     </div>
 
-                    <div id="rp-packages" class="bd-packages" hidden>
+                    <div id="rp-packages" class="bd-packages" <?= $selectedPayMethod === 'package' ? '' : 'hidden' ?>>
                         <div class="bd-packages__header">
-                            <h3 class="bd-packages__title" id="rp-packages-title">My Private Packages</h3>
-                            <button type="button" class="bd-packages__clear" id="rp-clear-package" hidden>
+                            <h3 class="bd-packages__title" id="rp-packages-title">
+                                <?= $initAttendeeCount > 1 ? 'My Group Packages' : 'My Private Packages' ?>
+                            </h3>
+                            <button type="button" class="bd-packages__clear" id="rp-clear-package" <?= ($isRenewMode || $selectedPkgId <= 0) ? 'hidden' : '' ?>>
                                 <?= $hasMultipleCompatiblePackages ? 'Use Earliest (Default)' : 'Use Default Package' ?>
                             </button>
                         </div>
@@ -786,13 +953,14 @@ require __DIR__ . '/../includes/header.php';
                         </p>
 
                         <?php foreach ($packages as $pkg):
-                            $pkgIdStr    = (string) ($pkg['id'] ?? '');
-                            $pkgProgKey  = rp_package_program_key($pkg);
-                            $pkgTypeKey  = rp_package_type_key($pkg);
-                            $isCompat    = rp_is_package_compatible($pkg, (string) $activeClass['category'], (string) $activeClass['class_name'], $initAttendeeCount);
-                            $isEarliest  = $hasMultipleCompatiblePackages && $isCompat && ($pkgIdStr === $earliestCompatiblePkgId);
-                            $boughtStr   = rp_format_short_date($pkg['purchased_at'] ?? null);
-                            $expStr      = rp_format_short_date($pkg['expired_at'] ?? null);
+                            $pkgIdStr   = (string) ($pkg['id'] ?? '');
+                            $pkgProgKey = rp_package_program_key($pkg);
+                            $pkgTypeKey = rp_package_type_key($pkg);
+                            $isCompat   = rp_is_package_compatible($pkg, (string) $activeClass['category'], (string) $activeClass['class_name'], $initAttendeeCount);
+                            $isEarliest = $hasMultipleCompatiblePackages && $isCompat && ($pkgIdStr === $earliestCompatiblePkgId);
+                            $isChecked  = ($selectedPkgId > 0 && (int) $pkg['id'] === $selectedPkgId);
+                            $boughtStr  = rp_format_short_date($pkg['purchased_at'] ?? null);
+                            $expStr     = rp_format_short_date($pkg['expired_at'] ?? null);
                         ?>
                             <label class="bd-package" <?= !$isCompat ? 'hidden' : '' ?>>
                                 <input type="radio" name="package_id" value="<?= (int) $pkg['id'] ?>"
@@ -800,7 +968,8 @@ require __DIR__ . '/../includes/header.php';
                                     data-program="<?= e($pkgProgKey) ?>"
                                     data-class-type="<?= e($pkgTypeKey) ?>"
                                     data-pkg-label="<?= e((string) ($pkg['name'] ?? $pkg['category'] ?? $pkg['type'] ?? '')) ?>"
-                                    <?= !$isCompat ? 'disabled' : '' ?>>
+                                    <?= ($isRenewMode || !$isCompat) ? 'disabled' : '' ?>
+                                    <?= $isChecked ? 'checked' : '' ?>>
                                 <span class="bd-package__card">
                                     <span class="bd-package__info">
                                         <span class="bd-package__name">
@@ -840,17 +1009,21 @@ require __DIR__ . '/../includes/header.php';
                     <div class="bd-total">
                         <div class="bd-total__row">
                             <span class="bd-total__label" id="rp-rate-label">
-                                Subtotal (1 &times; Rp<?= number_format((int) $activeClass['price'], 0, '.', ',') ?>)
+                                <?php if ($selectedPayMethod === 'package'): ?>
+                                    Subtotal (<?= $initAttendeeCount ?> &times; <?= $initAttendeeCount ?> Package Session<?= $initAttendeeCount > 1 ? 's' : '' ?>)
+                                <?php else: ?>
+                                    Subtotal (<?= $initAttendeeCount ?> &times; Rp<?= number_format($initUnitPrice, 0, '.', ',') ?>)
+                                <?php endif; ?>
                             </span>
                             <span class="bd-price bd-price--sm" id="rp-subtotal">
-                                <em>Rp</em><?= number_format((int) $activeClass['price'], 0, '.', ',') ?>
+                                <em>Rp</em><?= number_format($initSubtotal, 0, '.', ',') ?>
                             </span>
                         </div>
 
                         <div class="bd-total__row bd-total__row--grand">
                             <span class="bd-total__label">Estimated Total</span>
                             <span class="bd-price bd-price--lg" id="rp-total">
-                                <em>Rp</em><?= number_format((int) $activeClass['price'], 0, '.', ',') ?>
+                                <em>Rp</em><?= number_format($initTotal, 0, '.', ',') ?>
                             </span>
                         </div>
                     </div>
@@ -874,7 +1047,7 @@ require __DIR__ . '/../includes/header.php';
 
                 <div class="bd-actions">
                     <button type="submit" class="bd-continue" id="rp-submit" disabled>
-                        <span>Submit Private Request</span>
+                        <span><?= $isRenewMode ? 'Renew Schedule' : 'Submit Private Request' ?></span>
                         <i class="bi bi-arrow-right-circle-fill"></i>
                     </button>
                 </div>
@@ -907,7 +1080,7 @@ require __DIR__ . '/../includes/header.php';
                         <li>
                             <i class="ph-fill ph-align-bottom"></i>
                             <div>
-                                Level <strong id="rp-sum-level">Beginner</strong>
+                                Level <strong id="rp-sum-level"><?= e($selectedLevel) ?></strong>
                             </div>
                         </li>
                         <li>
@@ -920,7 +1093,7 @@ require __DIR__ . '/../includes/header.php';
                     </ul>
 
                     <div class="bd-summary__slots">
-                        <span class="bd-badge" id="rp-slots-badge">1 Person &bull; Private</span>
+                        <span class="bd-badge" id="rp-slots-badge"><?= $initAttendeeCount ?> <?= $initAttendeeCount === 1 ? 'Person' : 'People' ?> &bull; <?= $initAttendeeCount > 1 ? 'Private Group' : 'Private' ?></span>
                     </div>
                 </div>
             </aside>

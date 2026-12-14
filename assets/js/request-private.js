@@ -125,6 +125,8 @@
 
     if (!form) return;
 
+    var isRenewMode = form.dataset.renewMode === '1';
+
     var maxAttendees = 4;
     form.dataset.max = String(maxAttendees);
 
@@ -283,7 +285,8 @@
     }
 
     function resolveEffectivePackageRadio() {
-        var radios = Array.prototype.slice.call(form.querySelectorAll('input[name="package_id"]:not(:disabled)'));
+        var selector = isRenewMode ? 'input[name="package_id"]' : 'input[name="package_id"]:not(:disabled)';
+        var radios = Array.prototype.slice.call(form.querySelectorAll(selector));
         if (!radios.length) return null;
 
         var qty = attendeeCount();
@@ -291,9 +294,13 @@
         if (checked) return checked;
 
         var enough = radios.find(function (r) {
-            return (parseInt(r.dataset.remaining, 10) || 0) >= qty;
+            var wrap = r.closest('.bd-package');
+            return (!wrap || !wrap.hidden) && (parseInt(r.dataset.remaining, 10) || 0) >= qty;
         });
-        return enough || radios[0];
+        return enough || radios.find(function (r) {
+            var wrap = r.closest('.bd-package');
+            return !wrap || !wrap.hidden;
+        }) || radios[0];
     }
 
     function getSelectedPackageId() {
@@ -338,7 +345,7 @@
             var compat = progCompat && typeCompat;
             var rem = parseInt(r.dataset.remaining, 10) || 0;
 
-            r.disabled = !compat;
+            r.disabled = isRenewMode || !compat;
 
             var wrap = r.closest('.bd-package');
             if (wrap) {
@@ -404,7 +411,7 @@
 
         if (clearPkgBtn) {
             clearPkgBtn.textContent = hasMultipleSamePackages ? 'Use Earliest (Default)' : 'Use Default Package';
-            clearPkgBtn.hidden = !checkedRadio;
+            clearPkgBtn.hidden = isRenewMode || !checkedRadio;
         }
 
         var isPkg = getSelectedPaymentMethod() === 'package';
@@ -435,6 +442,7 @@
     }
 
     function syncCoaches() {
+        if (isRenewMode) return;
         if (!classSelect || !coachSelect) return;
         var opt = classSelect.options[classSelect.selectedIndex];
         var catLabel = opt ? (opt.dataset.category || opt.dataset.name || '') : '';
@@ -466,6 +474,7 @@
 
     if (clearPkgBtn) {
         clearPkgBtn.addEventListener('click', function () {
+            if (isRenewMode) return;
             form.querySelectorAll('input[name="package_id"]').forEach(function (r) {
                 r.checked = false;
             });
@@ -579,11 +588,13 @@
         totalEl.innerHTML = '<em>Rp</em>' + total.toLocaleString('en-US');
 
         if (addAttendeeBtn) {
-            addAttendeeBtn.disabled = qty >= maxAttendees;
-            addAttendeeBtn.title = qty >= maxAttendees ? 'Maximum ' + maxAttendees + ' participants per private request' : '';
+            addAttendeeBtn.disabled = isRenewMode || qty >= maxAttendees;
+            addAttendeeBtn.title = isRenewMode
+                ? 'Attendee list is locked when renewing schedule'
+                : (qty >= maxAttendees ? 'Maximum ' + maxAttendees + ' participants per private request' : '');
         }
 
-        submitBtn.disabled = !agreeBox.checked || !pkgState.ok || !dateState.ok || !hasCoach;
+        submitBtn.disabled = !agreeBox.checked || !pkgState.ok || !dateState.ok || (!isRenewMode && !hasCoach);
     }
 
     if (acceptTnc && tncModal) {
@@ -598,7 +609,7 @@
 
     if (addAttendeeBtn && attendeeList && attendeeTpl) {
         addAttendeeBtn.addEventListener('click', function () {
-            if (attendeeCount() >= maxAttendees) return;
+            if (isRenewMode || attendeeCount() >= maxAttendees) return;
 
             attendeeList.querySelectorAll('[data-attendee]').forEach(function (c) {
                 setAttendeeOpen(c, false);
@@ -625,6 +636,7 @@
 
             var rm = e.target.closest('[data-remove-attendee]');
             if (rm) {
+                if (isRenewMode) return;
                 rm.closest('[data-attendee]').remove();
                 updateAttendeeTitles();
                 updateSummary();
@@ -707,7 +719,7 @@
             if (!box) return;
 
             var label = box.closest('.bd-check');
-            if (box.checked) {
+            if (isRenewMode || box.checked) {
                 box.removeAttribute('aria-invalid');
                 if (label) label.classList.remove('is-invalid');
                 return;
@@ -754,7 +766,7 @@
             return;
         }
 
-        if (!coachSelect || !coachSelect.value) {
+        if (!isRenewMode && (!coachSelect || !coachSelect.value)) {
             showFormError('Please select a preferred coach before submitting your request.');
             if (coachSelect) coachSelect.focus();
             return;
@@ -907,6 +919,11 @@
 
     if (editAgainBtn) {
         editAgainBtn.addEventListener('click', function () {
+            if (isRenewMode) {
+                window.location.href = 'profile-private-request.php';
+                return;
+            }
+
             hideFormError();
 
             try {
